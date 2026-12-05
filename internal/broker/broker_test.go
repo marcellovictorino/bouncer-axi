@@ -341,3 +341,29 @@ func TestGrantRefusedForReadAndDisclose(t *testing.T) {
 		}
 	}
 }
+
+// A grant with one use left lets exactly one of two simultaneous calls run free.
+func TestGrantLimitHoldsUnderConcurrentUse(t *testing.T) {
+	ap := &scripted{answers: []bool{true}, hang: false}
+	s, _ := newServer(t, ap, nil)
+	if g := s.Do(Request{Op: "grant", App: "games", Rule: "publish", PerDay: 1}); g.Status != StatusDone {
+		t.Fatal(g)
+	}
+	var wg sync.WaitGroup
+	results := make(chan string, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); results <- s.Do(req("run", sh(`echo published`))).Status }()
+	}
+	wg.Wait()
+	close(results)
+	free := 0
+	for st := range results {
+		if st == StatusDone {
+			free++
+		}
+	}
+	if free != 1 {
+		t.Errorf("a grant with one use left ran %d calls free, want 1", free)
+	}
+}

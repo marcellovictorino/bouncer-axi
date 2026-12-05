@@ -3,6 +3,7 @@ package approver
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/marcellovictorino/bouncer-axi/internal/broker"
@@ -20,20 +21,22 @@ func Describe(p broker.Prompt) string {
 	default:
 		fmt.Fprintf(&b, "Allow this %s?\n", p.Class)
 	}
+	// Everything the caller controls is quoted on one line, so a newline in a task or
+	// argument cannot add a forged line to the dialog.
 	if p.Task != "" {
-		fmt.Fprintf(&b, "Task: %s\n", p.Task)
+		fmt.Fprintf(&b, "Task: %s\n", strconv.Quote(p.Task))
 	}
 	if p.App != "" {
-		fmt.Fprintf(&b, "App: %s\n", p.App)
+		fmt.Fprintf(&b, "App: %s\n", strconv.Quote(p.App))
 	}
 	if p.Program != "" {
-		fmt.Fprintf(&b, "Run: %s\n", p.Program)
+		fmt.Fprintf(&b, "Run: %s\n", strconv.Quote(p.Program))
 		for _, a := range p.Args {
-			fmt.Fprintf(&b, "  %s\n", a)
+			fmt.Fprintf(&b, "  %s\n", strconv.Quote(a))
 		}
 	}
 	if p.Dir != "" {
-		fmt.Fprintf(&b, "In: %s\n", p.Dir)
+		fmt.Fprintf(&b, "In: %s\n", strconv.Quote(p.Dir))
 	}
 	if len(p.Secrets) > 0 {
 		fmt.Fprintf(&b, "Secrets: %s", strings.Join(p.Secrets, ", "))

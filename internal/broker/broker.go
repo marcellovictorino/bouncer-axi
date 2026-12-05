@@ -45,6 +45,8 @@ type Approver interface {
 	Approve(ctx context.Context, p Prompt) (method string, ok bool, err error)
 }
 
+const maxPromptBody = 600
+
 const (
 	maxConsecutiveRefusals = 3
 	maxTotalRefusals       = 20
@@ -78,6 +80,7 @@ type Server struct {
 	led    *ledger.Ledger
 	fpKey  []byte
 	mu     sync.Mutex
+	useMu  sync.Mutex // makes a grant's limit check and its allowed ledger line one step
 	sess   map[string]*session
 	jobs   map[string]*job
 	grants []policy.Grant
@@ -317,19 +320,26 @@ func (s *Server) proceed(req Request, act *action, base ledger.Entry) Response {
 			return Response{Status: StatusError, Exit: 1, Cause: "missing secret " + ref, Next: "the owner adds " + ref + " to the secrets mapping"}
 		}
 	}
-	via := ""
-	switch act.class {
-	case policy.Read:
-		via = "free"
-	case policy.Write, policy.Irreversible:
-		if g := s.usableGrant(req.App, act.name); g != nil {
-			via = "grant:" + g.ID
-		}
-	}
-	if via != "" {
+	if act.class == policy.Read {
 		e := base
-		e.Decision, e.Via = "allowed", via
+		e.Decision, e.Via = "allowed", "free"
 		return s.release(req, act, e)
+	}
+	if act.class == policy.Write || act.class == policy.Irreversible {
+		// The daily limit is read from the ledger, so checking it and appending the
+		// allowed line must be one step or two concurrent calls could share one use.
+		s.useMu.Lock()
+		if g := s.usableGrant(req.App, act.name); g != nil {
+			e := base
+			e.Decision, e.Via = "allowed", "grant:"+g.ID
+			if err := s.led.Append(s.entry(req, e)); err != nil {
+				s.useMu.Unlock()
+				return ledgerFailed()
+			}
+			s.useMu.Unlock()
+			return s.execute(req, act, e)
+		}
+		s.useMu.Unlock()
 	}
 	return s.pending(req, act, base)
 }
@@ -426,8 +436,17 @@ func (s *Server) wait(req Request) Response {
 // release writes the ledger line first; a failed write means nothing is released.
 func (s *Server) release(req Request, act *action, e ledger.Entry) Response {
 	if err := s.led.Append(s.entry(req, e)); err != nil {
-		return Response{Status: StatusError, Exit: 1, Cause: "ledger unwritable; nothing released", Next: "the owner fixes the ledger file"}
+		return ledgerFailed()
 	}
+	return s.execute(req, act, e)
+}
+
+func ledgerFailed() Response {
+	return Response{Status: StatusError, Exit: 1, Cause: "ledger unwritable; nothing released", Next: "the owner fixes the ledger file"}
+}
+
+// execute runs an action whose allowed line is already in the ledger.
+func (s *Server) execute(req Request, act *action, e ledger.Entry) Response {
 	s.recordAllowed(req)
 	values := map[string]string{}
 	var all []string
@@ -459,7 +478,16 @@ func (s *Server) release(req Request, act *action, e ledger.Entry) Response {
 // promptArgs is the exact call the owner sees: program arguments, or the API method and path.
 func promptArgs(req Request) []string {
 	if req.Op == "api" {
-		return []string{req.Method, req.Path}
+		args := []string{req.Method, req.Path}
+		if req.Body != "" {
+			// The body decides what a write does, so the owner sees it, cut at a fixed size.
+			b := req.Body
+			if len(b) > maxPromptBody {
+				b = b[:maxPromptBody] + fmt.Sprintf("... (truncated, %d bytes in all)", len(req.Body))
+			}
+			args = append(args, "body: "+b)
+		}
+		return args
 	}
 	return req.Args
 }

@@ -103,3 +103,24 @@ func TestRelayWriteAsksThenGrantRunsFree(t *testing.T) {
 		t.Errorf("prompt should name the method and path: %+v", ap.shown[0])
 	}
 }
+
+// The body decides what a write does, so the owner sees it, and a long one is cut with a marker.
+func TestRelayPromptShowsBody(t *testing.T) {
+	ts, _ := apiServer(t)
+	ap := &scripted{answers: []bool{false, false}}
+	s, _ := newServer(t, ap, nil)
+	withRoutes(s, ts.URL)
+	r := apiReq("POST", "/v1/drafts")
+	r.Body = `{"to":"boss@example.com"}`
+	p := s.Do(r)
+	s.Do(Request{Op: "wait", ID: p.ID, WaitSec: 5})
+	r.Body = strings.Repeat("x", 5000)
+	p = s.Do(r)
+	s.Do(Request{Op: "wait", ID: p.ID, WaitSec: 5})
+	if got := strings.Join(ap.shown[0].Args, "|"); !strings.Contains(got, `boss@example.com`) {
+		t.Errorf("body missing from prompt: %q", got)
+	}
+	if got := strings.Join(ap.shown[1].Args, "|"); !strings.Contains(got, "truncated, 5000 bytes") || len(got) > 800 {
+		t.Errorf("long body must be cut with a marker: len=%d", len(got))
+	}
+}
