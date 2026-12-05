@@ -1,0 +1,141 @@
+// Package policy decides what a request may do. The agent names a program and
+// arguments; the rule, never the agent, names the secrets and the class
+// (VISION.md G1, G2).
+package policy
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+type Class string
+
+const (
+	Read         Class = "read"
+	Write        Class = "write"
+	Disclose     Class = "disclose"
+	Irreversible Class = "irreversible"
+)
+
+// ReturnsOutput reports whether masked output goes back to the agent;
+// disclose and irreversible classes return exit status only.
+func (c Class) ReturnsOutput() bool { return c == Read || c == Write }
+
+// Rule names one exact program by real path and an argument pattern in which
+// "*" matches exactly one argument. There is no prefix match, so no trailing
+// argument can ride along.
+type Rule struct {
+	Name    string            `json:"name"`
+	Program string            `json:"program"`
+	Args    []string          `json:"args"`
+	Env     map[string]string `json:"env"` // environment variable -> secret reference
+	Class   Class             `json:"class"`
+}
+
+// Never refuses a program and argument pattern even with approval.
+type Never struct {
+	Program string   `json:"program"`
+	Args    []string `json:"args"`
+	Why     string   `json:"why"`
+}
+
+// Rules is the whole rules file.
+type Rules struct {
+	Rules []Rule  `json:"rules"`
+	Never []Never `json:"never"`
+}
+
+// Grant is a standing Always allow for one app and one rule.
+type Grant struct {
+	ID      string    `json:"id"`
+	App     string    `json:"app"`
+	Rule    string    `json:"rule"`
+	PerDay  int       `json:"per_day"`
+	Expires time.Time `json:"expires"`
+}
+
+// MaxGrantLife is the longest a grant may last before renewal with Touch ID.
+const MaxGrantLife = 90 * 24 * time.Hour
+
+// Load reads the rules file; a missing file means no rules (deny by default).
+func Load(path string) (*Rules, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return &Rules{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var r Rules
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, fmt.Errorf("rules: %w", err)
+	}
+	for _, x := range r.Rules {
+		if !filepath.IsAbs(x.Program) {
+			return nil, fmt.Errorf("rule %q: program must be an absolute path", x.Name)
+		}
+		switch x.Class {
+		case Read, Write, Disclose, Irreversible:
+		default:
+			return nil, fmt.Errorf("rule %q: class must be read, write, disclose or irreversible", x.Name)
+		}
+	}
+	return &r, nil
+}
+
+// Matches reports whether args fit the pattern.
+func Matches(pattern, args []string) bool {
+	if len(pattern) != len(args) {
+		return false
+	}
+	for i, p := range pattern {
+		if p != "*" && p != args[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// Resolve canonicalises the program path so a symlink cannot stand in for a rule's program.
+func Resolve(program string) (string, error) {
+	if !filepath.IsAbs(program) {
+		return "", errors.New("program must be an absolute path")
+	}
+	return filepath.EvalSymlinks(program)
+}
+
+// Never returns the matching never-list entry, if any.
+func (r *Rules) NeverMatch(program string, args []string) *Never {
+	for i := range r.Never {
+		n := &r.Never[i]
+		if n.Program == program && Matches(n.Args, args) {
+			return n
+		}
+	}
+	return nil
+}
+
+// Find returns the rule for the program and arguments.
+func (r *Rules) Find(program string, args []string) *Rule {
+	for i := range r.Rules {
+		x := &r.Rules[i]
+		if x.Program == program && Matches(x.Args, args) {
+			return x
+		}
+	}
+	return nil
+}
+
+// RuleByName looks a rule up for a grant.
+func (r *Rules) RuleByName(name string) *Rule {
+	for i := range r.Rules {
+		if r.Rules[i].Name == name {
+			return &r.Rules[i]
+		}
+	}
+	return nil
+}
