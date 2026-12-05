@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -36,17 +37,35 @@ type Rule struct {
 	Class   Class             `json:"class"`
 }
 
-// Never refuses a program and argument pattern even with approval.
+// Route is one API call the relay may make: a fixed base URL, one method and a
+// path pattern in which "*" matches exactly one segment. The agent never names the
+// host, the header or the key, so it cannot aim the key elsewhere.
+type Route struct {
+	Name   string `json:"name"`
+	Base   string `json:"base"`
+	Method string `json:"method"`
+	Path   string `json:"path"`
+	Header string `json:"header"`
+	Prefix string `json:"prefix"`
+	Secret string `json:"secret"`
+	Class  Class  `json:"class"`
+}
+
+// Never refuses a call even with approval: a program with an argument pattern,
+// or, when Program is empty, an API method and path pattern.
 type Never struct {
 	Program string   `json:"program"`
 	Args    []string `json:"args"`
+	Method  string   `json:"method"`
+	Path    string   `json:"path"`
 	Why     string   `json:"why"`
 }
 
 // Rules is the whole rules file.
 type Rules struct {
-	Rules []Rule  `json:"rules"`
-	Never []Never `json:"never"`
+	Rules  []Rule  `json:"rules"`
+	Routes []Route `json:"routes"`
+	Never  []Never `json:"never"`
 }
 
 // Grant is a standing Always allow for one app and one rule.
@@ -84,6 +103,19 @@ func Load(path string) (*Rules, error) {
 			return nil, fmt.Errorf("rule %q: class must be read, write, disclose or irreversible", x.Name)
 		}
 	}
+	for _, x := range r.Routes {
+		if !strings.HasPrefix(x.Base, "https://") && !strings.HasPrefix(x.Base, "http://127.0.0.1") {
+			return nil, fmt.Errorf("route %q: base must be https (http only for 127.0.0.1)", x.Name)
+		}
+		if !strings.HasPrefix(x.Path, "/") || x.Header == "" || x.Secret == "" {
+			return nil, fmt.Errorf("route %q: needs a path starting with /, a header and a secret", x.Name)
+		}
+		switch x.Class {
+		case Read, Write, Irreversible:
+		default:
+			return nil, fmt.Errorf("route %q: class must be read, write or irreversible (disclose would print the key)", x.Name)
+		}
+	}
 	return &r, nil
 }
 
@@ -112,7 +144,7 @@ func Resolve(program string) (string, error) {
 func (r *Rules) NeverMatch(program string, args []string) *Never {
 	for i := range r.Never {
 		n := &r.Never[i]
-		if n.Program == program && Matches(n.Args, args) {
+		if n.Program != "" && n.Program == program && Matches(n.Args, args) {
 			return n
 		}
 	}
@@ -135,6 +167,43 @@ func (r *Rules) RuleByName(name string) *Rule {
 	for i := range r.Rules {
 		if r.Rules[i].Name == name {
 			return &r.Rules[i]
+		}
+	}
+	return nil
+}
+
+// MatchPath compares a request path with a pattern segment by segment.
+func MatchPath(pattern, path string) bool {
+	return Matches(strings.Split(pattern, "/"), strings.Split(path, "/"))
+}
+
+// NeverRoute returns the matching never-list entry for an API call.
+func (r *Rules) NeverRoute(method, path string) *Never {
+	for i := range r.Never {
+		n := &r.Never[i]
+		if n.Program == "" && n.Path != "" && n.Method == method && MatchPath(n.Path, path) {
+			return n
+		}
+	}
+	return nil
+}
+
+// FindRoute returns the route for an API call.
+func (r *Rules) FindRoute(method, path string) *Route {
+	for i := range r.Routes {
+		x := &r.Routes[i]
+		if x.Method == method && MatchPath(x.Path, path) {
+			return x
+		}
+	}
+	return nil
+}
+
+// RouteByName looks a route up for a grant.
+func (r *Rules) RouteByName(name string) *Route {
+	for i := range r.Routes {
+		if r.Routes[i].Name == name {
+			return &r.Routes[i]
 		}
 	}
 	return nil

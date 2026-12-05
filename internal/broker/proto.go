@@ -20,6 +20,9 @@ type Request struct {
 	Args    []string `json:"args,omitempty"`
 	Dir     string   `json:"dir,omitempty"`
 	Reason  string   `json:"reason,omitempty"`
+	Method  string   `json:"method,omitempty"`
+	Path    string   `json:"path,omitempty"`
+	Body    string   `json:"body,omitempty"`
 	ID      string   `json:"id,omitempty"`
 	Rule    string   `json:"rule,omitempty"`
 	PerDay  int      `json:"per_day,omitempty"`

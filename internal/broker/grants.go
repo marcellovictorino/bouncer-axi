@@ -72,12 +72,12 @@ func (s *Server) grant(req Request) Response {
 	if req.App == "" || req.Rule == "" {
 		return Response{Status: StatusError, Exit: 2, Cause: "grant needs --app and --rule", Next: "bouncer-axi grant --app <app> --rule <rule> --days 90"}
 	}
-	rule := s.cfg.Rules.RuleByName(req.Rule)
-	if rule == nil {
-		return Response{Status: StatusError, Exit: 1, Cause: "no rule named " + req.Rule, Next: "run bouncer-axi status to list rules"}
+	name, class, program, args, refs, ok := s.grantTarget(req.Rule)
+	if !ok {
+		return Response{Status: StatusError, Exit: 1, Cause: "no rule or route named " + req.Rule, Next: "run bouncer-axi status to list them"}
 	}
-	if rule.Class == policy.Read || rule.Class == policy.Disclose {
-		return Response{Status: StatusError, Exit: 1, Cause: "class " + string(rule.Class) + " needs no grant or never has one", Next: "grants cover write and irreversible rules"}
+	if class == policy.Read || class == policy.Disclose {
+		return Response{Status: StatusError, Exit: 1, Cause: "class " + string(class) + " needs no grant or never has one", Next: "grants cover write and irreversible rules"}
 	}
 	days := req.Days
 	if days == 0 || time.Duration(days)*24*time.Hour > policy.MaxGrantLife {
@@ -88,10 +88,10 @@ func (s *Server) grant(req Request) Response {
 		perDay = DefaultPerDay
 	}
 	method, ok, err := s.cfg.Approver.Approve(context.Background(), Prompt{
-		Kind: "grant", App: req.App, Task: req.Task, Class: string(rule.Class), Program: rule.Program, Args: rule.Args,
-		Secrets: secretRefs(rule), Detail: fmt.Sprintf("Always allow %s for %d uses a day, %d days", req.App, perDay, days),
+		Kind: "grant", App: req.App, Task: req.Task, Class: string(class), Program: program, Args: args,
+		Secrets: refs, Detail: fmt.Sprintf("Always allow %s for %d uses a day, %d days", req.App, perDay, days),
 	})
-	base := ledger.Entry{Rule: rule.Name, Class: string(rule.Class), Secrets: secretRefs(rule), Program: rule.Program}
+	base := ledger.Entry{Rule: name, Class: string(class), Secrets: refs, Program: program}
 	if err != nil || !ok {
 		base.Decision, base.Cause = "refused", "grant not approved"
 		if lerr := s.led.Append(s.entry(req, base)); lerr != nil {
@@ -105,10 +105,10 @@ func (s *Server) grant(req Request) Response {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	g := policy.Grant{ID: newID(), App: req.App, Rule: rule.Name, PerDay: perDay, Expires: s.cfg.Now().Add(time.Duration(days) * 24 * time.Hour)}
+	g := policy.Grant{ID: newID(), App: req.App, Rule: name, PerDay: perDay, Expires: s.cfg.Now().Add(time.Duration(days) * 24 * time.Hour)}
 	replaced := false
 	for i := range s.grants {
-		if s.grants[i].App == req.App && s.grants[i].Rule == rule.Name {
+		if s.grants[i].App == req.App && s.grants[i].Rule == name {
 			g.ID = s.grants[i].ID
 			s.grants[i] = g
 			replaced = true
@@ -177,8 +177,20 @@ func (s *Server) status(req Request) Response {
 	return Response{Status: StatusDone, Data: map[string]string{
 		"grants":   strconv.Itoa(len(s.grants)),
 		"rules":    strconv.Itoa(len(s.cfg.Rules.Rules)),
+		"routes":   strconv.Itoa(len(s.cfg.Rules.Routes)),
 		"never":    strconv.Itoa(len(s.cfg.Rules.Never)),
 		"locked":   locked,
 		"refusals": strconv.Itoa(ss.total),
 	}}
+}
+
+// grantTarget finds the exec rule or API route a grant would cover.
+func (s *Server) grantTarget(name string) (n string, c policy.Class, program string, args []string, refs []string, ok bool) {
+	if r := s.cfg.Rules.RuleByName(name); r != nil {
+		return r.Name, r.Class, r.Program, r.Args, secretRefs(r), true
+	}
+	if r := s.cfg.Rules.RouteByName(name); r != nil {
+		return r.Name, r.Class, r.Method + " " + r.Base + r.Path, nil, []string{r.Secret}, true
+	}
+	return "", "", "", nil, nil, false
 }

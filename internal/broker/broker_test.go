@@ -330,3 +330,14 @@ func TestUsageErrors(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+// Grants cover only write and irreversible rules: a read needs none, and a disclose rule never gets one.
+func TestGrantRefusedForReadAndDisclose(t *testing.T) {
+	ap := &scripted{answers: []bool{true, true}}
+	s, _ := newServer(t, ap, nil)
+	for _, rule := range []string{"echo-read", "print-it"} {
+		if r := s.Do(Request{Op: "grant", App: "games", Rule: rule}); r.Status != StatusError || ap.prompts() != 0 {
+			t.Errorf("%s: %+v prompts=%d", rule, r, ap.prompts())
+		}
+	}
+}

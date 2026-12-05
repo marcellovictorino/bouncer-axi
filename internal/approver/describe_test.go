@@ -1,0 +1,18 @@
+package approver
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/marcellovictorino/bouncer-axi/internal/broker"
+)
+
+// The dialog shows the task and the exact call, one argument per line.
+func TestDescribeShowsTaskAndCall(t *testing.T) {
+	got := Describe(broker.Prompt{Kind: "use", Class: "write", Task: "publish game", App: "games", Program: "/bin/sh", Args: []string{"-c", "echo hi"}, Secrets: []string{"secret://t"}})
+	for _, want := range []string{"Allow this write?", "Task: publish game", "Run: /bin/sh", "\n  -c\n  echo hi", "Secrets: secret://t"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+}

@@ -159,6 +159,8 @@ func (s *Server) Do(req Request) Response {
 	switch req.Op {
 	case "run":
 		return s.run(req)
+	case "api":
+		return s.api(req)
 	case "wait":
 		return s.wait(req)
 	case "grant":
@@ -170,7 +172,7 @@ func (s *Server) Do(req Request) Response {
 	case "status":
 		return s.status(req)
 	}
-	return Response{Status: StatusError, Exit: 2, Cause: fmt.Sprintf("unknown op %q", req.Op), Next: "valid: run, wait, grant, revoke, unlock, status"}
+	return Response{Status: StatusError, Exit: 2, Cause: fmt.Sprintf("unknown op %q", req.Op), Next: "valid: run, api, wait, grant, revoke, unlock, status"}
 }
 
 func (s *Server) session(id string) *session {
@@ -238,18 +240,36 @@ func (s *Server) recordAllowed(req Request) {
 	s.session(req.Session).consecutive = 0
 }
 
-func (s *Server) run(req Request) Response {
+// action is what a request would do once allowed: an exec rule or an API route.
+type action struct {
+	name  string
+	class policy.Class
+	refs  []string
+	exec  func(ctx context.Context, values map[string]string) (output string, code int)
+	label string // program or route, for the ledger
+}
+
+// precheck covers what every request needs before it is matched to an action.
+func (s *Server) precheck(req Request) *Response {
 	if req.Reason == "" {
-		return Response{Status: StatusError, Exit: 2, Cause: "missing required flag --reason", Next: "add --reason \"why this is needed\""}
+		return &Response{Status: StatusError, Exit: 2, Cause: "missing required flag --reason", Next: "add --reason \"why this is needed\""}
 	}
 	if req.Session == "" {
-		return Response{Status: StatusError, Exit: 2, Cause: "missing session", Next: "start the agent from a launcher that sets BOUNCER_SESSION"}
+		return &Response{Status: StatusError, Exit: 2, Cause: "missing session", Next: "start the agent from a launcher that sets BOUNCER_SESSION"}
 	}
 	s.mu.Lock()
 	locked := s.session(req.Session).locked
 	s.mu.Unlock()
 	if locked {
-		return refuse("session locked after repeated refusals", "the owner unlocks with Touch ID: bouncer-axi unlock")
+		r := refuse("session locked after repeated refusals", "the owner unlocks with Touch ID: bouncer-axi unlock")
+		return &r
+	}
+	return nil
+}
+
+func (s *Server) run(req Request) Response {
+	if r := s.precheck(req); r != nil {
+		return *r
 	}
 	prog, err := policy.Resolve(req.Program)
 	if err != nil {
@@ -262,28 +282,56 @@ func (s *Server) run(req Request) Response {
 	if rule == nil {
 		return s.refusal(req, ledger.Entry{Program: prog}, "outside any rule", "ask the owner to add a rule for this exact command")
 	}
-	base := ledger.Entry{Program: prog, Rule: rule.Name, Class: string(rule.Class), Secrets: secretRefs(rule)}
+	act := &action{name: rule.Name, class: rule.Class, refs: secretRefs(rule), label: prog}
+	act.exec = func(ctx context.Context, values map[string]string) (string, int) {
+		env := baseEnv()
+		for name, ref := range rule.Env {
+			env = append(env, name+"="+values[ref])
+		}
+		cmd := exec.CommandContext(ctx, prog, req.Args...)
+		cmd.Dir = req.Dir
+		cmd.Env = env
+		out, runErr := cmd.CombinedOutput()
+		return string(out), exitCode(runErr)
+	}
+	return s.proceed(req, act, ledger.Entry{Program: prog})
+}
+
+func exitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return ee.ExitCode()
+	}
+	return 127
+}
+
+// proceed decides whether a matched action runs free, under a grant, or asks the owner.
+func (s *Server) proceed(req Request, act *action, base ledger.Entry) Response {
+	base.Rule, base.Class, base.Secrets = act.name, string(act.class), act.refs
 	// Missing references fail before any prompt so the owner is never asked for something that cannot run.
-	for _, ref := range base.Secrets {
+	for _, ref := range act.refs {
 		if ok, err := s.cfg.Store.Exists(context.Background(), ref); err != nil || !ok {
 			return Response{Status: StatusError, Exit: 1, Cause: "missing secret " + ref, Next: "the owner adds " + ref + " to the secrets mapping"}
 		}
 	}
 	via := ""
-	switch rule.Class {
+	switch act.class {
 	case policy.Read:
 		via = "free"
 	case policy.Write, policy.Irreversible:
-		if g := s.usableGrant(req.App, rule.Name); g != nil {
+		if g := s.usableGrant(req.App, act.name); g != nil {
 			via = "grant:" + g.ID
 		}
 	}
 	if via != "" {
 		e := base
 		e.Decision, e.Via = "allowed", via
-		return s.release(req, rule, e)
+		return s.release(req, act, e)
 	}
-	return s.pending(req, rule, base)
+	return s.pending(req, act, base)
 }
 
 func secretRefs(r *policy.Rule) []string {
@@ -318,7 +366,7 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
-func (s *Server) pending(req Request, rule *policy.Rule, base ledger.Entry) Response {
+func (s *Server) pending(req Request, act *action, base ledger.Entry) Response {
 	id := newID()
 	j := &job{done: make(chan struct{})}
 	s.mu.Lock()
@@ -328,7 +376,7 @@ func (s *Server) pending(req Request, rule *policy.Rule, base ledger.Entry) Resp
 		ctx, cancel := context.WithTimeout(context.Background(), s.cfg.ApprovalTimeout)
 		defer cancel()
 		method, ok, err := s.cfg.Approver.Approve(ctx, Prompt{
-			Kind: "use", App: req.App, Task: req.Task, Program: base.Program, Args: req.Args, Dir: req.Dir,
+			Kind: "use", App: req.App, Task: req.Task, Program: act.label, Args: promptArgs(req), Dir: req.Dir,
 			Secrets: base.Secrets, Class: base.Class,
 		})
 		switch {
@@ -341,7 +389,7 @@ func (s *Server) pending(req Request, rule *policy.Rule, base ledger.Entry) Resp
 		default:
 			e := base
 			e.Decision, e.Via = "approved", method
-			j.resp = s.release(req, rule, e)
+			j.resp = s.release(req, act, e)
 		}
 		close(j.done)
 	}()
@@ -376,50 +424,44 @@ func (s *Server) wait(req Request) Response {
 }
 
 // release writes the ledger line first; a failed write means nothing is released.
-func (s *Server) release(req Request, rule *policy.Rule, e ledger.Entry) Response {
+func (s *Server) release(req Request, act *action, e ledger.Entry) Response {
 	if err := s.led.Append(s.entry(req, e)); err != nil {
 		return Response{Status: StatusError, Exit: 1, Cause: "ledger unwritable; nothing released", Next: "the owner fixes the ledger file"}
 	}
 	s.recordAllowed(req)
 	values := map[string]string{}
 	var all []string
-	env := baseEnv()
-	for name, ref := range rule.Env {
+	for _, ref := range act.refs {
 		v, err := s.cfg.Store.Resolve(context.Background(), ref)
 		if err != nil {
-			_ = s.led.Append(s.entry(req, ledger.Entry{Decision: "result", Program: e.Program, Rule: rule.Name, Result: "secret unavailable: " + ref}))
+			_ = s.led.Append(s.entry(req, ledger.Entry{Decision: "result", Program: e.Program, Rule: act.name, Result: "secret unavailable: " + ref}))
 			return Response{Status: StatusError, Exit: 1, Cause: "missing secret " + ref, Next: "the owner adds it to the secrets mapping"}
 		}
 		values[ref] = v
 		all = append(all, v)
-		env = append(env, name+"="+v)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), s.cfg.RunTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, e.Program, req.Args...)
-	cmd.Dir = req.Dir
-	cmd.Env = env
-	out, runErr := cmd.CombinedOutput()
-	code := 0
-	if runErr != nil {
-		var ee *exec.ExitError
-		if errors.As(runErr, &ee) {
-			code = ee.ExitCode()
-		} else {
-			code = 127
-		}
-	}
+	out, code := act.exec(ctx, values)
 	var fps []string
-	for _, ref := range e.Secrets {
+	for _, ref := range act.refs {
 		fps = append(fps, mask.Fingerprint(s.fpKey, values[ref]))
 	}
-	_ = s.led.Append(s.entry(req, ledger.Entry{Decision: "result", Program: e.Program, Rule: rule.Name, Class: e.Class,
+	_ = s.led.Append(s.entry(req, ledger.Entry{Decision: "result", Program: e.Program, Rule: act.name, Class: e.Class,
 		Result: fmt.Sprintf("exit %d", code), Fingerprint: strings.Join(fps, ",")}))
 	resp := Response{Status: StatusDone, Exit: code}
-	if rule.Class.ReturnsOutput() {
-		resp.Output = mask.Apply(string(out), all)
+	if act.class.ReturnsOutput() {
+		resp.Output = mask.Apply(out, all)
 	}
 	return resp
+}
+
+// promptArgs is the exact call the owner sees: program arguments, or the API method and path.
+func promptArgs(req Request) []string {
+	if req.Op == "api" {
+		return []string{req.Method, req.Path}
+	}
+	return req.Args
 }
 
 func baseEnv() []string {

@@ -7,7 +7,7 @@ v="$1"; out="$2"
 mkdir -p "$out"
 for arch in arm64 amd64; do
   stage=$(mktemp -d)
-  CGO_ENABLED=0 GOOS=darwin GOARCH=$arch go build -trimpath \
+  CGO_ENABLED=1 GOOS=darwin GOARCH=$arch go build -trimpath \
     -ldflags "-s -w -buildid= -X main.version=$v" -o "$stage/bouncer-axi" ./cmd/bouncer-axi
   touch -t 200001010000 "$stage/bouncer-axi"
   # --no-mac-metadata and --no-xattrs keep bsdtar from adding extended-attribute entries.
