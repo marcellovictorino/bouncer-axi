@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -202,7 +203,7 @@ func (s *Server) entry(req Request, e ledger.Entry) ledger.Entry {
 	e.Dir = req.Dir
 	e.PID, e.PPID = req.PID, req.PPID
 	e.Computer, _ = os.Hostname()
-	e.Origin = req.Origin
+	e.Origin, e.SSHConn = req.Origin, req.SSHConn
 	e.OS = runtime.GOOS + "/" + runtime.GOARCH
 	e.Version = s.cfg.Version
 	e.LocalIP = localIP()
@@ -289,6 +290,13 @@ func (s *Server) run(req Request) Response {
 	rule := s.cfg.Rules.Find(prog, req.Args)
 	if rule == nil {
 		return s.refusal(req, ledger.Entry{Program: prog}, "outside any rule", "ask the owner to add a rule for this exact command")
+	}
+	// A request from a second computer carries that computer's folder, but the program runs
+	// here; name a missing folder instead of letting the program fail with exit 127.
+	if req.Dir != "" {
+		if fi, err := os.Stat(req.Dir); err != nil || !fi.IsDir() {
+			return s.refusal(req, ledger.Entry{Program: prog, Rule: rule.Name}, "working folder "+strconv.Quote(req.Dir)+" does not exist on the broker computer", "run from a folder that exists on the broker computer, or use the api command")
+		}
 	}
 	act := &action{name: rule.Name, class: rule.Class, refs: secretRefs(rule), label: prog}
 	act.exec = func(ctx context.Context, values map[string]string) (string, int) {

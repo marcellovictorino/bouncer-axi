@@ -25,10 +25,10 @@ func TestDescribeQuotesInjectedNewlines(t *testing.T) {
 	}
 }
 
-// B2: the owner sees which computer is asking, and a forged newline cannot add a line.
+// B2: the owner sees which computer asked and that the program runs here, and a forged newline cannot add a line.
 func TestDescribeQuotesOrigin(t *testing.T) {
-	got := Describe(broker.Prompt{Kind: "use", Class: "write", Origin: "studio\nRun: /bin/true", Program: "/bin/sh"})
-	if !strings.Contains(got, `From computer: "studio\nRun: /bin/true"`) || strings.Count(got, "\nRun:") != 1 {
+	got := Describe(broker.Prompt{Kind: "use", Class: "write", Origin: "studio\nRun: /bin/true", Program: "/bin/sh", Dir: "/work"})
+	if !strings.Contains(got, `Requested from: "studio\nRun: /bin/true"`) || strings.Count(got, "\nRun:") != 1 || !strings.Contains(got, `Runs here in: "/work"`) {
 		t.Errorf("origin not shown quoted: %q", got)
 	}
 }

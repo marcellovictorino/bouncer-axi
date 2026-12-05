@@ -115,7 +115,7 @@ func dispatch(args []string, out io.Writer, getenv func(string) string, e env) i
 		return e.Serve(bhome, out)
 	}
 	pid, ppid := e.PID()
-	req := broker.Request{Op: cmd, Session: getenv("BOUNCER_SESSION"), App: getenv("BOUNCER_APP"), Task: getenv("BOUNCER_TASK"), PID: pid, PPID: ppid, Origin: e.Host()}
+	req := broker.Request{Op: cmd, Session: getenv("BOUNCER_SESSION"), App: getenv("BOUNCER_APP"), Task: getenv("BOUNCER_TASK"), PID: pid, PPID: ppid, Origin: e.Host(), SSHConn: getenv("SSH_CONNECTION")}
 	timeout := 40 * time.Second
 	switch cmd {
 	case "run":

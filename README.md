@@ -35,9 +35,11 @@ The broker runs on the computer you sit at, because that is where the approval d
 From the broker computer, open an SSH session to the second computer that forwards the broker socket into it, then use the command there with `BOUNCER_SOCKET` pointing at the forwarded path:
 
 ```sh
-ssh -R /tmp/bouncer.sock:$HOME/.config/bouncer-axi/run/broker.sock <second-computer>
+ssh -R <second-home>/.bouncer.sock:$HOME/.config/bouncer-axi/run/broker.sock <second-computer>
 # in that session, on the second computer:
-BOUNCER_SOCKET=/tmp/bouncer.sock bouncer-axi run --reason "why" -- <program>
+BOUNCER_SOCKET=<second-home>/.bouncer.sock bouncer-axi run --reason "why" -- <program>
 ```
 
-The first path after `-R` is created on the second computer; the second is the broker's socket. The dialog and the ledger name the computer the command ran on (the `origin` field). The name is reported by the command itself, so treat it as a label, not proof. The sshd on the second computer must allow stream-local forwarding (the default). `scripts/e2e-ssh.sh` shows the whole path against a throwaway sshd.
+The first path after `-R` is created on the second computer (write out that computer's home folder yourself, since your shell would expand `~` to this one), so choose one in that user's own home folder, not a shared folder such as `/tmp` where another account could take the name first. The second is the broker's socket. OpenSSH leaves the socket file behind when the session ends, so set `StreamLocalBindUnlink yes` in the second computer's `sshd_config`, or the next forward to the same path fails. Stream-local forwarding must also be allowed there (the default).
+
+**Programs run on the broker computer, not on the second one.** A `run` from the second computer executes here, in the folder path the command reports; if that folder does not exist here, the request is refused by name. The approval dialog says "Requested from" for the second computer and "Runs here in" for the folder. The `api` command suits remote use best, since it needs no folder. The ledger records the asking computer (`origin`) and its `SSH_CONNECTION` (`ssh_conn`). Both are reported by the command itself, so treat them as labels, not proof. `scripts/e2e-ssh.sh` shows the whole path against a throwaway sshd.

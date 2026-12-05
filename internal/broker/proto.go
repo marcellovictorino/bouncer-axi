@@ -33,6 +33,8 @@ type Request struct {
 	// Origin names the computer the command ran on. Over an SSH-forwarded socket this is
 	// the second computer; the client reports it, so it is a label, not proof.
 	Origin string `json:"origin,omitempty"`
+	// SSHConn is the client's SSH_CONNECTION as it reports it: client and server address and port.
+	SSHConn string `json:"ssh_conn,omitempty"`
 }
 
 // Response statuses.

@@ -90,13 +90,13 @@ func TestRunOutputAndExitStatus(t *testing.T) {
 func TestForwardedSocketAndOrigin(t *testing.T) {
 	f := &fakeEnv{resp: broker.Response{Status: broker.StatusDone}}
 	getenv := func(k string) string {
-		return map[string]string{"BOUNCER_SOCKET": "/tmp/fwd.sock", "BOUNCER_HOME": "/nonexistent"}[k]
+		return map[string]string{"BOUNCER_SOCKET": "/tmp/fwd.sock", "BOUNCER_HOME": "/nonexistent", "SSH_CONNECTION": "10.0.0.7 51234 10.0.0.2 22"}[k]
 	}
 	var out bytes.Buffer
 	if code := dispatch([]string{"status"}, &out, getenv, f); code != 0 {
 		t.Fatalf("code=%d %q", code, out.String())
 	}
-	if f.sockets[0] != "/tmp/fwd.sock" || f.calls[0].Origin != "second-mac" {
+	if f.sockets[0] != "/tmp/fwd.sock" || f.calls[0].Origin != "second-mac" || f.calls[0].SSHConn != "10.0.0.7 51234 10.0.0.2 22" {
 		t.Errorf("socket=%q origin=%q", f.sockets[0], f.calls[0].Origin)
 	}
 }
