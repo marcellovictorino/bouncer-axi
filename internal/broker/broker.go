@@ -272,7 +272,12 @@ func (s *Server) precheck(req Request) *Response {
 	locked := s.session(req.Session).locked
 	s.mu.Unlock()
 	if locked {
-		r := refuse("session locked after repeated refusals", "the owner unlocks with Touch ID: bouncer-axi unlock")
+		// Recorded so the report can show locks, but not counted toward the budget: the
+		// session is already locked and a counted line would only inflate the totals.
+		if err := s.led.Append(s.entry(req, ledger.Entry{Decision: "refused", Cause: ledger.CauseSessionLocked})); err != nil {
+			return &Response{Status: StatusError, Exit: 1, Cause: "ledger unwritable; nothing released", Next: "the owner fixes the ledger file"}
+		}
+		r := refuse(ledger.CauseSessionLocked, "the owner unlocks with Touch ID: bouncer-axi unlock")
 		return &r
 	}
 	return nil

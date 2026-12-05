@@ -11,6 +11,11 @@ import (
 )
 
 // Entry is one ledger line. It never holds a secret value, only names.
+// CauseSessionLocked is the cause of a refusal made because the session is locked; the
+// report counts locks by this prefix, so a folder or task name containing "locked" cannot
+// be mistaken for one.
+const CauseSessionLocked = "session locked after repeated refusals"
+
 type Entry struct {
 	Time        string   `json:"time"`
 	TimeUTC     string   `json:"time_utc"`

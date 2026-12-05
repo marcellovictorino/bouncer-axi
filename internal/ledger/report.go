@@ -23,10 +23,12 @@ type ruleAgg struct {
 	computers  map[string]int
 	ips        map[string]int
 	reasons    map[string]int
+	objects    map[string]int
+	folders    map[string]int
 }
 
 func newAgg() *ruleAgg {
-	return &ruleAgg{apps: map[string]int{}, via: map[string]int{}, computers: map[string]int{}, ips: map[string]int{}, reasons: map[string]int{}}
+	return &ruleAgg{apps: map[string]int{}, via: map[string]int{}, computers: map[string]int{}, ips: map[string]int{}, reasons: map[string]int{}, objects: map[string]int{}, folders: map[string]int{}}
 }
 
 // Summarise is the weekly summary: counts, week-on-week change, routes, reasons,
@@ -102,6 +104,12 @@ func Summarise(entries []Entry, now time.Time, days int, grants []GrantInfo) str
 			if e.LocalIP != "" {
 				a.ips[e.LocalIP]++
 			}
+			if obj := objectOf(e); obj != "" {
+				a.objects[obj]++
+			}
+			if e.Dir != "" {
+				a.folders[e.Dir]++
+			}
 			if e.Reason != "" {
 				a.reasons[e.Reason]++
 			}
@@ -110,7 +118,7 @@ func Summarise(entries []Entry, now time.Time, days int, grants []GrantInfo) str
 			switch {
 			case strings.HasPrefix(e.Cause, "on the never-list"):
 				never++
-			case strings.Contains(e.Cause, "locked"):
+			case strings.HasPrefix(e.Cause, CauseSessionLocked):
 				locks++
 			}
 			task := e.Task
@@ -139,8 +147,8 @@ func Summarise(entries []Entry, now time.Time, days int, grants []GrantInfo) str
 	fmt.Fprintf(&b, "rules used: %d\n", len(names))
 	for _, n := range names {
 		a := byRule[n]
-		fmt.Fprintf(&b, "rule %s: uses %d (previous %d, change %+d); class %s; apps %s; approval %s; computers %s; networks %s; reasons %s\n",
-			n, a.uses, a.prev, a.uses-a.prev, orNone(a.class), counts(a.apps), counts(a.via), counts(a.computers), counts(a.ips), reasons(a.reasons))
+		fmt.Fprintf(&b, "rule %s: uses %d (previous %d, change %+d); class %s; apps %s; approval %s; computers %s; networks %s; objects %s; folders %s; reasons %s\n",
+			n, a.uses, a.prev, a.uses-a.prev, orNone(a.class), quotedCounts(a.apps), counts(a.via), quotedCounts(a.computers), counts(a.ips), quotedCounts(a.objects), quotedCounts(a.folders), reasons(a.reasons))
 	}
 
 	sort.Slice(grants, func(i, j int) bool { return grants[i].ID < grants[j].ID })
@@ -158,7 +166,7 @@ func Summarise(entries []Entry, now time.Time, days int, grants []GrantInfo) str
 			last = "never"
 		}
 		fmt.Fprintf(&b, "grant %s: app %s; rule %s; uses %d this period (previous %d, change %+d); last used %s; limit %d a day, reached on %d days; expires %s\n",
-			g.ID, g.App, g.Rule, total, grantPrev[g.ID], total-grantPrev[g.ID], last, g.PerDay, hit, g.Expires.UTC().Format("2006-01-02"))
+			g.ID, strconv.Quote(g.App), g.Rule, total, grantPrev[g.ID], total-grantPrev[g.ID], last, g.PerDay, hit, g.Expires.UTC().Format("2006-01-02"))
 	}
 
 	var fresh []string
@@ -171,9 +179,32 @@ func Summarise(entries []Entry, now time.Time, days int, grants []GrantInfo) str
 	if len(seenBefore) == 0 {
 		fresh = nil // no earlier history to compare with, so nothing is "new"
 	}
-	fmt.Fprintf(&b, "new computers this period: %s\n", orNone(strings.Join(fresh, ", ")))
-	fmt.Fprintf(&b, "refusals by task: %s\n", counts(refusalTasks))
+	fmt.Fprintf(&b, "new computers this period: %s\n", orNone(strings.Join(quoteAll(fresh), ", ")))
+	fmt.Fprintf(&b, "refusals by task: %s\n", quotedCounts(refusalTasks))
 	return b.String()
+}
+
+// objectOf is what a use touched: the API method and path, or the program with its arguments.
+func objectOf(e Entry) string {
+	return strings.TrimSpace(e.Program + " " + strings.Join(e.Args, " "))
+}
+
+func quoteAll(in []string) []string {
+	out := make([]string, len(in))
+	for i, v := range in {
+		out[i] = strconv.Quote(v)
+	}
+	return out
+}
+
+// quotedCounts is counts with each key quoted, for names a caller chose (app, task,
+// computer, arguments, folder): a newline in one cannot start a forged report line.
+func quotedCounts(m map[string]int) string {
+	q := make(map[string]int, len(m))
+	for k, v := range m {
+		q[strconv.Quote(k)] += v
+	}
+	return counts(q)
 }
 
 func viaName(v string) string {

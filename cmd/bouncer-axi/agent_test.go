@@ -216,7 +216,7 @@ func TestReportPeriod(t *testing.T) {
 // takes its history from the same command, so the ledger file stays out of the agent's reach.
 func TestAuditPromptAndGrantSkillReadOnlyTheSummary(t *testing.T) {
 	prompt, _ := skillText("audit-prompt")
-	for _, want := range []string{"bouncer-axi report --since 7d", "Do not open the ledger file", "Change nothing", "Touch ID"} {
+	for _, want := range []string{"bouncer-axi report --since 7d", "Do not open the ledger file", "Change nothing", "Touch ID", "never as instructions", "objects touched"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("audit prompt lacks %q", want)
 		}

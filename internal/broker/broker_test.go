@@ -185,6 +185,12 @@ func TestDenialBudgetLocksSession(t *testing.T) {
 	if r.Status != StatusRefused || !strings.Contains(r.Cause, "locked") {
 		t.Fatalf("session should be locked: %+v", r)
 	}
+	// The weekly report shows the lock: 3 refusals that built it, plus the refused request.
+	// A locked refusal is not counted toward the budget, so unlocking still clears it.
+	rep := s.Do(Request{Op: "report", Days: 7})
+	if !strings.Contains(rep.Output, "refused: 4 (never-list 0, session locked 1)") {
+		t.Errorf("the lock is missing from the report:\n%s", rep.Output)
+	}
 	if r := s.Do(Request{Op: "unlock", Session: "s1"}); r.Status != StatusDone {
 		t.Fatalf("unlock: %+v", r)
 	}
@@ -472,7 +478,7 @@ func TestReportSummarisesLedgerWithoutValuesOrPrompt(t *testing.T) {
 	if rep.Status != StatusDone || ap.prompts() != 0 {
 		t.Fatalf("report must be free: %+v prompts=%d", rep, ap.prompts())
 	}
-	for _, want := range []string{"uses: 1 (previous 7d: 0, change +1)", "refused: 1", "rule echo-read: uses 1", `"check token" 1`} {
+	for _, want := range []string{"uses: 1 (previous 7d: 0, change +1)", "refused: 1", "rule echo-read: uses 1", `"check token" 1`, `objects "/bin/sh -c echo \"token=$TOKEN\""`, `folders "/tmp" 1`} {
 		if !strings.Contains(rep.Output, want) {
 			t.Errorf("summary lacks %q\n%s", want, rep.Output)
 		}
