@@ -69,7 +69,7 @@ func TestPreToolUseDeniesDirectSecretReads(t *testing.T) {
 			t.Errorf("%q should pass with no output: %d %v", cmd, code, m)
 		}
 	}
-	if code, m := hookReply(t, `{"tool_name":"Read","tool_input":{"file_path":"op read"}}`); code != 0 || m != nil {
+	if code, m := hookReply(t, `{"tool_name":"Write","tool_input":{"command":"op read op://x"}}`); code != 0 || m != nil {
 		t.Errorf("only shell commands are checked: %d %v", code, m)
 	}
 	if code, _ := hookReply(t, `not json`); code != 2 {

@@ -126,7 +126,6 @@ func sessionStartContext(statusLines string) string {
 	return "bouncer-axi: secrets come only through the broker (see the bouncer-usage skill).\n" + statusLines
 }
 
-
 // installHooks merges the two hooks into a Claude Code settings file and leaves every
 // other setting as it was. Running it twice changes nothing.
 func installHooks(path, bin string) (changed bool, err error) {
