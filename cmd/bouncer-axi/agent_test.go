@@ -1,0 +1,146 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/marcellovictorino/bouncer-axi/internal/broker"
+)
+
+// AXI "skills from one source": the usage skill embeds the home view's command table, so
+// an agent never reads a command the program no longer has.
+func TestUsageSkillCarriesTheHomeViewCommands(t *testing.T) {
+	text, ok := skillText("usage")
+	if !ok {
+		t.Fatal("no usage skill")
+	}
+	for _, line := range strings.Split(strings.TrimSpace(commandLines()), "\n") {
+		if !strings.Contains(text, line) {
+			t.Errorf("usage skill lacks home view line %q", line)
+		}
+	}
+	for _, c := range []string{"run", "api", "wait", "status"} {
+		if !strings.Contains(commandLines(), "  "+c+" ") {
+			t.Errorf("home view lacks %q", c)
+		}
+	}
+	if _, ok := skillText("nope"); ok {
+		t.Error("unknown skill was served")
+	}
+}
+
+func hookReply(t *testing.T, stdin string) (int, map[string]any) {
+	t.Helper()
+	var out bytes.Buffer
+	code := preToolUse(strings.NewReader(stdin), &out)
+	var m map[string]any
+	if strings.HasPrefix(out.String(), "{") {
+		if err := json.Unmarshal(out.Bytes(), &m); err != nil {
+			t.Fatalf("hook output is not JSON: %q", out.String())
+		}
+	}
+	return code, m
+}
+
+// Honest agents are steered to the broker: a direct secret read is denied with the way
+// forward, and ordinary commands pass untouched.
+func TestPreToolUseDeniesDirectSecretReads(t *testing.T) {
+	for _, cmd := range []string{
+		`op read op://Agents/github/token`,
+		`cd /tmp && op item get github --fields token`,
+		`echo $(op inject -i tpl)`,
+		`security find-generic-password -s github -w`,
+	} {
+		in, _ := json.Marshal(map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": cmd}})
+		code, m := hookReply(t, string(in))
+		hso, _ := m["hookSpecificOutput"].(map[string]any)
+		if code != 0 || hso["permissionDecision"] != "deny" || !strings.Contains(hso["permissionDecisionReason"].(string), "bouncer-axi run") {
+			t.Errorf("%q not denied with the broker as the way forward: %v", cmd, m)
+		}
+	}
+	for _, cmd := range []string{`ls -la`, `git status`, `bouncer-axi run --reason "publish" -- /usr/bin/git push`, `grep -r top ./`} {
+		in, _ := json.Marshal(map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": cmd}})
+		if code, m := hookReply(t, string(in)); code != 0 || m != nil {
+			t.Errorf("%q should pass with no output: %d %v", cmd, code, m)
+		}
+	}
+	if code, m := hookReply(t, `{"tool_name":"Read","tool_input":{"file_path":"op read"}}`); code != 0 || m != nil {
+		t.Errorf("only shell commands are checked: %d %v", code, m)
+	}
+	if code, _ := hookReply(t, `not json`); code != 2 {
+		t.Errorf("bad hook input should exit 2, got %d", code)
+	}
+}
+
+// The session starts knowing the grant count and the lock, and a stopped broker does not
+// break the session.
+func TestSessionStartContext(t *testing.T) {
+	f := &fakeEnv{resp: broker.Response{Status: broker.StatusDone, Data: map[string]string{"grants": "2", "locked": "no"}}}
+	code, out := do(f, "hook", "session-start")
+	if code != 0 || !strings.Contains(out, "grants: 2") || !strings.Contains(out, "locked: no") || !strings.Contains(out, "SessionStart") {
+		t.Fatalf("code=%d %q", code, out)
+	}
+	if f.calls[0].Op != "status" || f.calls[0].Session != "s1" {
+		t.Errorf("wrong request: %+v", f.calls[0])
+	}
+}
+
+func TestSessionStartWithoutBrokerStillStarts(t *testing.T) {
+	code, out := do(&fakeEnv{err: errors.New("broker not running")}, "hook", "session-start")
+	if code != 0 || !strings.Contains(out, "broker: not running") {
+		t.Fatalf("code=%d %q", code, out)
+	}
+}
+
+// Installed only by an explicit command, once, keeping the owner's other settings.
+func TestSetupAddsHooksOnceAndKeepsSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"model":"opus","hooks":{"PreToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"lint"}]}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"changed: true", "changed: false"} {
+		code, out := do(&fakeEnv{}, "setup", "--settings", path, "--command", "/opt/b/bouncer-axi")
+		if code != 0 || !strings.Contains(out, want) {
+			t.Fatalf("run %d: code=%d %q", i, code, out)
+		}
+	}
+	b, _ := os.ReadFile(path)
+	s := string(b)
+	for _, want := range []string{`"model": "opus"`, `"command": "lint"`, `/opt/b/bouncer-axi hook pretooluse`, `/opt/b/bouncer-axi hook session-start`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("settings lack %q:\n%s", want, s)
+		}
+	}
+	if strings.Count(s, "hook pretooluse") != 1 {
+		t.Errorf("hook added twice:\n%s", s)
+	}
+}
+
+// A settings file that is not JSON is never overwritten.
+func TestSetupLeavesInvalidSettingsAlone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out := do(&fakeEnv{}, "setup", "--settings", path)
+	b, _ := os.ReadFile(path)
+	if code != 1 || string(b) != "{not json" || !strings.Contains(out, "not valid JSON") {
+		t.Fatalf("code=%d %q file=%q", code, out, b)
+	}
+}
+
+func TestSkillAndHookNeedAnArgument(t *testing.T) {
+	for _, c := range []string{"skill", "hook"} {
+		if code, out := do(&fakeEnv{}, c); code != 2 || !strings.Contains(out, c+" <") {
+			t.Errorf("%s: code=%d %q", c, code, out)
+		}
+	}
+	if code, out := do(&fakeEnv{}, "skill", "nope"); code != 2 || !strings.Contains(out, `unknown skill "nope"`) {
+		t.Errorf("code=%d %q", code, out)
+	}
+}
