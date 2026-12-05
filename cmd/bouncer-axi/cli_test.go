@@ -12,18 +12,24 @@ import (
 
 type fakeEnv struct {
 	sockets []string
+	stdin   string
+	err     error
 	calls   []broker.Request
 	resp    broker.Response
 }
 
 func (f *fakeEnv) Call(s string, r broker.Request, _ time.Duration) (broker.Response, error) {
 	f.sockets = append(f.sockets, s)
+	if f.err != nil {
+		return broker.Response{}, f.err
+	}
 	f.calls = append(f.calls, r)
 	return f.resp, nil
 }
 func (f *fakeEnv) Serve(string, io.Writer) int { return 0 }
 func (f *fakeEnv) PID() (int, int)             { return 10, 1 }
 func (f *fakeEnv) Host() string                { return "second-mac" }
+func (f *fakeEnv) Stdin() io.Reader            { return strings.NewReader(f.stdin) }
 
 func do(f *fakeEnv, args ...string) (int, string) {
 	var out bytes.Buffer

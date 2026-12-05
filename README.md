@@ -2,7 +2,7 @@
 
 bouncer-axi is a command-line broker that gives agents secrets without ever showing them. 1Password is the store that holds the secrets. Reads and pre-approved writes run on their own; any other write needs Touch ID (or the Mac password when no fingerprint reader is available) for that use, and every use is recorded in a ledger before the secret is released.
 
-Status: early. The broker core works (slice B1): rules, classes, standing grants, a never-list, a denial budget, an append-only ledger, output masking, an API relay and a 1Password backend. Slice B2 adds second-computer access over SSH. Still to come: agent skills and a Claude Code hook, and the weekly summary. See [VISION.md](VISION.md) for goals and non-goals.
+Status: early. The broker core works (slice B1): rules, classes, standing grants, a never-list, a denial budget, an append-only ledger, output masking, an API relay and a 1Password backend. Slice B2 adds second-computer access over SSH, and slice B3 agent skills and Claude Code hooks. Still to come: the weekly summary. See [VISION.md](VISION.md) for goals and non-goals.
 
 ## How it works
 
@@ -43,3 +43,11 @@ BOUNCER_SOCKET=<second-home>/.bouncer.sock bouncer-axi run --reason "why" -- <pr
 The first path after `-R` is created on the second computer (write out that computer's home folder yourself, since your shell would expand `~` to this one), so choose one in that user's own home folder, not a shared folder such as `/tmp` where another account could take the name first. The second is the broker's socket. OpenSSH leaves the socket file behind when the session ends, so set `StreamLocalBindUnlink yes` in the second computer's `sshd_config`, or the next forward to the same path fails. Stream-local forwarding must also be allowed there (the default).
 
 **Programs run on the broker computer, not on the second one.** A `run` from the second computer executes here, in the folder path the command reports; if that folder does not exist here, the request is refused by name. The approval dialog says "Requested from" for the second computer and "Runs here in" for the folder. The `api` command suits remote use best, since it needs no folder. The ledger records the asking computer (`origin`) and its `SSH_CONNECTION` (`ssh_conn`). Both are reported by the command itself, so treat them as labels, not proof. `scripts/e2e-ssh.sh` shows the whole path against a throwaway sshd.
+
+## Skills and hooks for agents
+
+`bouncer-axi skill usage` prints the skill that tells an agent how to ask for a secret; `skill grant` prints the owner's guide to shaping an Always allow. Both are generated from the program, committed under `skills/`, and CI fails when they are stale (`scripts/gen-skills.sh` rewrites them).
+
+`bouncer-axi setup --settings <file>` is the only thing that installs the two Claude Code hooks, and only into the settings file you name; running it twice changes nothing and your other settings stay. The `PreToolUse` hook denies a shell command that reads a secret directly (`op read`, `op item get`, `op inject`, `op run`, `security find-generic-password`) and points the agent to the broker. The `SessionStart` hook tells the session how many grants exist and whether it is locked.
+
+The hooks guard honest agents only: a hijacked agent can run a shell command around them. The broker's rules are the control.

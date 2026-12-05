@@ -64,4 +64,6 @@ func (realEnv) Serve(home string, out io.Writer) int {
 
 func (realEnv) PID() (int, int) { return os.Getpid(), os.Getppid() }
 
+func (realEnv) Stdin() io.Reader { return os.Stdin }
+
 func (realEnv) Host() string { h, _ := os.Hostname(); return h }

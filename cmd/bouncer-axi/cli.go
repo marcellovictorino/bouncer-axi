@@ -24,6 +24,9 @@ commands:
   revoke --app <app> --rule <rule>                          remove a grant
   unlock                                                    owner only: clear a locked session, needs Touch ID
   serve                                                     start the broker (the owner's login session)
+  skill <usage|grant>                                       print an agent skill, generated from this view
+  hook <pretooluse|session-start>                           Claude Code hooks; read the event on stdin
+  setup --settings <file> [--command <path>]                owner only: add the two hooks to a Claude Code settings file
 environment: BOUNCER_HOME, BOUNCER_SOCKET (a forwarded broker socket), BOUNCER_SESSION, BOUNCER_APP, BOUNCER_TASK
 `
 
@@ -33,6 +36,7 @@ type env interface {
 	Serve(home string, out io.Writer) int
 	PID() (int, int)
 	Host() string
+	Stdin() io.Reader
 }
 
 type realEnv struct{}
@@ -55,6 +59,9 @@ var commands = map[string]spec{
 	"revoke": {flags: map[string]bool{"--app": true, "--rule": true}},
 	"unlock": {flags: map[string]bool{}},
 	"serve":  {flags: map[string]bool{}},
+	"skill":  {flags: map[string]bool{}, minPos: 1},
+	"hook":   {flags: map[string]bool{}, minPos: 1},
+	"setup":  {flags: map[string]bool{"--settings": true, "--command": true}},
 }
 
 func say(out io.Writer, format string, a ...any) { _, _ = fmt.Fprintf(out, format, a...) }
@@ -104,7 +111,7 @@ func dispatch(args []string, out io.Writer, getenv func(string) string, e env) i
 		return usage(out, bad, v)
 	}
 	if len(rest) < sp.minPos {
-		return usage(out, "missing argument", "wait <id>")
+		return usage(out, "missing argument", map[string]string{"wait": "wait <id>", "skill": "skill <usage|grant>", "hook": "hook <pretooluse|session-start>"}[cmd])
 	}
 	bhome := getenv("BOUNCER_HOME")
 	if bhome == "" {
@@ -113,6 +120,9 @@ func dispatch(args []string, out io.Writer, getenv func(string) string, e env) i
 	}
 	if cmd == "serve" {
 		return e.Serve(bhome, out)
+	}
+	if code, done := agentCommand(cmd, rest, flags, bhome, getenv, out, e); done {
+		return code
 	}
 	pid, ppid := e.PID()
 	req := broker.Request{Op: cmd, Session: getenv("BOUNCER_SESSION"), App: getenv("BOUNCER_APP"), Task: getenv("BOUNCER_TASK"), PID: pid, PPID: ppid, Origin: e.Host(), SSHConn: getenv("SSH_CONNECTION")}
