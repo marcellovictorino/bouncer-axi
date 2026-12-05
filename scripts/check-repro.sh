@@ -8,3 +8,7 @@ for i in 1 2; do
 done
 cmp "$d/out1/checksums.txt" "$d/out2/checksums.txt"
 echo "ok: reproducible archives"; cat "$d/out1/checksums.txt"
+# The release must carry the native approval dialog; a CGO_ENABLED=0 build compiles a stub that approves nothing.
+tar xzf "$d/out1/bouncer-axi_v0.0.0-check_darwin_arm64.tar.gz" -C "$d"
+if ! grep -aq bouncer_authenticate "$d/bouncer-axi"; then echo "error: release binary lacks the native approval dialog"; exit 1; fi
+echo "ok: release binary carries the native approval dialog"
