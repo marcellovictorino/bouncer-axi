@@ -41,9 +41,9 @@ func TestSummariseCountsChangesAndGrants(t *testing.T) {
 		"rule publish: uses 3 (previous 2, change +1); class write; apps games 3; approval grant 2, password 1; computers mac-a 2, studio 1; networks 10.0.0.7 1; reasons",
 		`"ship alpha" 2`,
 		`"line\nbreak" 1`,
-		"grant g1: app games; rule publish; uses 2 this period; last used 2026-12-03; limit 2 a day, reached on 0 days",
-		"grant g2: app mail; rule draft; uses 0 this period; last used 2026-10-26; limit 5 a day, reached on 0 days",
-		"grant g3: app mail; rule send; uses 0 this period; last used never",
+		"grant g1: app games; rule publish; uses 2 this period (previous 0, change +2); last used 2026-12-03; limit 2 a day, reached on 0 days",
+		"grant g2: app mail; rule draft; uses 0 this period (previous 0, change +0); last used 2026-10-26; limit 5 a day, reached on 0 days",
+		"grant g3: app mail; rule send; uses 0 this period (previous 0, change +0); last used never",
 		"new computers this period: studio",
 		"refusals by task: cleanup (games) 2",
 	} {
@@ -70,5 +70,36 @@ func TestSummariseEmptyLedgerSaysZero(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("empty summary lacks %q\n%s", want, got)
 		}
+	}
+}
+
+// The daily limit is enforced by the broker's calendar day, so the report counts days the
+// same way: two grant uses at 23:30 and 00:30 local are two days, not one, even though
+// they are one UTC date.
+func TestSummariseCountsGrantDaysInTheBrokersTimezone(t *testing.T) {
+	zone := time.FixedZone("UTC+2", 2*3600)
+	local := time.Date(2026, 12, 5, 12, 0, 0, 0, zone)
+	g := []GrantInfo{{ID: "g1", App: "games", Rule: "publish", PerDay: 2, Expires: local.AddDate(0, 0, 30)}}
+	e := []Entry{
+		// 22:30 UTC on the 3rd is 00:30 local on the 4th; 21:30 UTC is 23:30 local on the 3rd.
+		{TimeUTC: "2026-12-03T21:30:00Z", Decision: "allowed", Via: "grant:g1", Rule: "publish", App: "games"},
+		{TimeUTC: "2026-12-03T22:30:00Z", Decision: "allowed", Via: "grant:g1", Rule: "publish", App: "games"},
+	}
+	got := Summarise(e, local, 7, g)
+	if !strings.Contains(got, "reached on 0 days") || !strings.Contains(got, "last used 2026-12-04") {
+		t.Errorf("uses must fall on two local days:\n%s", got)
+	}
+}
+
+// The audit asks for the change from last week per grant, so the grant line carries it.
+func TestSummariseGrantLineCarriesWeekOnWeekChange(t *testing.T) {
+	g := []GrantInfo{{ID: "g1", App: "games", Rule: "publish", PerDay: 5, Expires: now.AddDate(0, 0, 30)}}
+	e := []Entry{
+		{TimeUTC: at(10), Decision: "allowed", Via: "grant:g1", Rule: "publish", App: "games"},
+		{TimeUTC: at(9), Decision: "allowed", Via: "grant:g1", Rule: "publish", App: "games"},
+		{TimeUTC: at(1), Decision: "allowed", Via: "grant:g1", Rule: "publish", App: "games"},
+	}
+	if got := Summarise(e, now, 7, g); !strings.Contains(got, "uses 1 this period (previous 2, change -1)") {
+		t.Errorf("grant change missing:\n%s", got)
 	}
 }

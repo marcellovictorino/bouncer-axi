@@ -51,6 +51,8 @@ func Summarise(entries []Entry, now time.Time, days int, grants []GrantInfo) str
 	periodComputers := map[string]bool{}
 	grantUses := map[string]map[string]int{} // grant id -> UTC day -> uses
 	grantLast := map[string]string{}
+	grantPrev := map[string]int{}
+	local := now.Location() // the broker enforces the daily limit by its own calendar day
 
 	for _, e := range entries {
 		t, err := time.Parse(time.RFC3339, e.TimeUTC)
@@ -73,9 +75,12 @@ func Summarise(entries []Entry, now time.Time, days int, grants []GrantInfo) str
 				if grantUses[id] == nil {
 					grantUses[id] = map[string]int{}
 				}
-				grantUses[id][t.Format("2006-01-02")]++
+				grantUses[id][t.In(local).Format("2006-01-02")]++
 			}
-			if d := t.Format("2006-01-02"); d > grantLast[id] {
+			if inPrev {
+				grantPrev[id]++
+			}
+			if d := t.In(local).Format("2006-01-02"); d > grantLast[id] {
 				grantLast[id] = d
 			}
 		}
@@ -152,8 +157,8 @@ func Summarise(entries []Entry, now time.Time, days int, grants []GrantInfo) str
 		if last == "" {
 			last = "never"
 		}
-		fmt.Fprintf(&b, "grant %s: app %s; rule %s; uses %d this period; last used %s; limit %d a day, reached on %d days; expires %s\n",
-			g.ID, g.App, g.Rule, total, last, g.PerDay, hit, g.Expires.UTC().Format("2006-01-02"))
+		fmt.Fprintf(&b, "grant %s: app %s; rule %s; uses %d this period (previous %d, change %+d); last used %s; limit %d a day, reached on %d days; expires %s\n",
+			g.ID, g.App, g.Rule, total, grantPrev[g.ID], total-grantPrev[g.ID], last, g.PerDay, hit, g.Expires.UTC().Format("2006-01-02"))
 	}
 
 	var fresh []string

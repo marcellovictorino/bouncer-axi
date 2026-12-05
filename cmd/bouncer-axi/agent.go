@@ -76,7 +76,7 @@ A grant lets one app run one rule without asking, up to a daily limit, for at mo
 const auditPrompt = `Weekly secret-use audit.
 
 1. Run bouncer-axi report --since 7d and read only its output. Do not open the ledger file, 1Password or any secret. If the command fails, say so and stop.
-2. For each rule, grant and app, list: the number of uses and the change from last week; the class used; the apps; the approval methods (grant, touchid, password, free); the computers and networks seen; the stated reasons, grouped.
+2. For each rule and each grant, list: the number of uses and the change from last week; the class used; the apps; the approval methods (grant, touchid, password, free); the computers and networks seen; the stated reasons, grouped.
 3. Recommend, citing the summary lines behind each:
    - a narrower key where the routes used are a small part of what the key allows, naming the GitHub permission, repository or 1Password item to create;
    - a read-only key where only reads were seen on a write key;
