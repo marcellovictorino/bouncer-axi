@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +40,7 @@ type Prompt struct {
 	Secrets []string
 	Class   string
 	Detail  string
+	Origin  string // computer the request came from, as the caller reports it
 }
 
 // Approver asks the owner. Method is the policy that actually succeeded: touchid for a
@@ -201,6 +203,7 @@ func (s *Server) entry(req Request, e ledger.Entry) ledger.Entry {
 	e.Dir = req.Dir
 	e.PID, e.PPID = req.PID, req.PPID
 	e.Computer, _ = os.Hostname()
+	e.Origin, e.SSHConn = req.Origin, req.SSHConn
 	e.OS = runtime.GOOS + "/" + runtime.GOARCH
 	e.Version = s.cfg.Version
 	e.LocalIP = localIP()
@@ -287,6 +290,13 @@ func (s *Server) run(req Request) Response {
 	rule := s.cfg.Rules.Find(prog, req.Args)
 	if rule == nil {
 		return s.refusal(req, ledger.Entry{Program: prog}, "outside any rule", "ask the owner to add a rule for this exact command")
+	}
+	// A request from a second computer carries that computer's folder, but the program runs
+	// here; name a missing folder instead of letting the program fail with exit 127.
+	if req.Dir != "" {
+		if fi, err := os.Stat(req.Dir); err != nil || !fi.IsDir() {
+			return s.refusal(req, ledger.Entry{Program: prog, Rule: rule.Name}, "working folder "+strconv.Quote(req.Dir)+" does not exist on the broker computer", "run from a folder that exists on the broker computer, or use the api command")
+		}
 	}
 	act := &action{name: rule.Name, class: rule.Class, refs: secretRefs(rule), label: prog}
 	act.exec = func(ctx context.Context, values map[string]string) (string, int) {
@@ -380,7 +390,7 @@ func (s *Server) pending(req Request, act *action, base ledger.Entry) Response {
 		defer cancel()
 		method, ok, err := s.cfg.Approver.Approve(ctx, Prompt{
 			Kind: "use", App: req.App, Task: req.Task, Program: act.label, Args: promptArgs(req), Dir: req.Dir,
-			Secrets: base.Secrets, Class: base.Class,
+			Secrets: base.Secrets, Class: base.Class, Origin: req.Origin,
 		})
 		switch {
 		case err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded), err == nil && !ok && ctx.Err() != nil:

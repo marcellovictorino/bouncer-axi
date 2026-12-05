@@ -33,6 +33,8 @@ type Entry struct {
 	PID         int      `json:"pid,omitempty"`
 	PPID        int      `json:"ppid,omitempty"`
 	Computer    string   `json:"computer,omitempty"`
+	Origin      string   `json:"origin,omitempty"`   // computer that asked, as the command reports it; programs always run on the broker's computer
+	SSHConn     string   `json:"ssh_conn,omitempty"` // SSH_CONNECTION of the asking session, as reported
 	OS          string   `json:"os,omitempty"`
 	Version     string   `json:"broker_version,omitempty"`
 	LocalIP     string   `json:"local_ip,omitempty"`

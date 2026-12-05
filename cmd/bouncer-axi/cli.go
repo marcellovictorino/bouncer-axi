@@ -24,7 +24,7 @@ commands:
   revoke --app <app> --rule <rule>                          remove a grant
   unlock                                                    owner only: clear a locked session, needs Touch ID
   serve                                                     start the broker (the owner's login session)
-environment: BOUNCER_HOME, BOUNCER_SESSION, BOUNCER_APP, BOUNCER_TASK
+environment: BOUNCER_HOME, BOUNCER_SOCKET (a forwarded broker socket), BOUNCER_SESSION, BOUNCER_APP, BOUNCER_TASK
 `
 
 // env abstracts what the commands read from the machine so tests stay hermetic.
@@ -32,6 +32,7 @@ type env interface {
 	Call(socket string, r broker.Request, timeout time.Duration) (broker.Response, error)
 	Serve(home string, out io.Writer) int
 	PID() (int, int)
+	Host() string
 }
 
 type realEnv struct{}
@@ -114,7 +115,7 @@ func dispatch(args []string, out io.Writer, getenv func(string) string, e env) i
 		return e.Serve(bhome, out)
 	}
 	pid, ppid := e.PID()
-	req := broker.Request{Op: cmd, Session: getenv("BOUNCER_SESSION"), App: getenv("BOUNCER_APP"), Task: getenv("BOUNCER_TASK"), PID: pid, PPID: ppid}
+	req := broker.Request{Op: cmd, Session: getenv("BOUNCER_SESSION"), App: getenv("BOUNCER_APP"), Task: getenv("BOUNCER_TASK"), PID: pid, PPID: ppid, Origin: e.Host(), SSHConn: getenv("SSH_CONNECTION")}
 	timeout := 40 * time.Second
 	switch cmd {
 	case "run":
@@ -150,7 +151,11 @@ func dispatch(args []string, out io.Writer, getenv func(string) string, e env) i
 	if req.Session == "" && (cmd == "run" || cmd == "api" || cmd == "status" || cmd == "unlock") {
 		req.Session = "default"
 	}
-	resp, err := e.Call(filepath.Join(bhome, "run", "broker.sock"), req, timeout)
+	sock := getenv("BOUNCER_SOCKET")
+	if sock == "" {
+		sock = filepath.Join(bhome, "run", "broker.sock")
+	}
+	resp, err := e.Call(sock, req, timeout)
 	if err != nil {
 		say(out, "status: error\ncause: %v\nnext: the owner starts it with: bouncer-axi serve\n", err)
 		return 1

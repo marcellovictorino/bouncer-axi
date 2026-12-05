@@ -383,3 +383,56 @@ func TestGrantAndUnlockDetailsStayOneLine(t *testing.T) {
 		t.Fatalf("expected two prompts, got %d", len(ap.shown))
 	}
 }
+
+// B2: a request from a second computer shows that computer in the dialog and in the
+// ledger, so the owner can tell which machine is asking.
+func TestOriginReachesPromptAndLedger(t *testing.T) {
+	ap := &scripted{answers: []bool{true}}
+	s, dir := newServer(t, ap, nil)
+	r := req("run", sh(`echo published`))
+	r.Origin = "studio-mac"
+	p := s.Do(r)
+	s.Do(Request{Op: "wait", ID: p.ID, WaitSec: 5})
+	if ap.shown[0].Origin != "studio-mac" {
+		t.Errorf("prompt lacks the computer: %+v", ap.shown[0])
+	}
+	if !strings.Contains(ledgerText(t, dir), `"origin":"studio-mac"`) {
+		t.Error("ledger lacks the originating computer")
+	}
+}
+
+// B2: the program runs on the broker computer, so a folder that exists only on the
+// second computer is refused by name, before any prompt, instead of failing with 127.
+func TestMissingWorkingFolderRefusedByName(t *testing.T) {
+	ap := &scripted{answers: []bool{true}}
+	s, _ := newServer(t, ap, nil)
+	r := req("run", sh(`echo published`))
+	r.Dir = "/nonexistent/second-mac/checkout"
+	got := s.Do(r)
+	if got.Status != StatusRefused || !strings.Contains(got.Cause, "does not exist on the broker computer") || ap.prompts() != 0 {
+		t.Fatalf("%+v prompts=%d", got, ap.prompts())
+	}
+}
+
+// B2: the asking session's SSH connection is recorded beside the computer, as reported.
+func TestSSHConnectionReachesLedger(t *testing.T) {
+	s, dir := newServer(t, &scripted{answers: []bool{true}}, nil)
+	r := req("run", sh(`echo published`))
+	r.SSHConn = "10.0.0.7 51234 10.0.0.2 22"
+	p := s.Do(r)
+	s.Do(Request{Op: "wait", ID: p.ID, WaitSec: 5})
+	if !strings.Contains(ledgerText(t, dir), `"ssh_conn":"10.0.0.7 51234 10.0.0.2 22"`) {
+		t.Error("ledger lacks the SSH connection")
+	}
+}
+
+// B2: grant and unlock dialogs also name the computer that asked.
+func TestGrantAndUnlockPromptsCarryOrigin(t *testing.T) {
+	ap := &scripted{answers: []bool{true, true}}
+	s, _ := newServer(t, ap, nil)
+	s.Do(Request{Op: "grant", App: "games", Rule: "publish", Origin: "studio-mac"})
+	s.Do(Request{Op: "unlock", Session: "s1", App: "games", Origin: "studio-mac"})
+	if len(ap.shown) != 2 || ap.shown[0].Origin != "studio-mac" || ap.shown[1].Origin != "studio-mac" {
+		t.Errorf("origin missing from prompts: %+v", ap.shown)
+	}
+}

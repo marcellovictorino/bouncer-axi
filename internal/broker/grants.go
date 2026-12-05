@@ -89,7 +89,7 @@ func (s *Server) grant(req Request) Response {
 	}
 	method, ok, err := s.cfg.Approver.Approve(context.Background(), Prompt{
 		Kind: "grant", App: req.App, Task: req.Task, Class: string(class), Program: program, Args: args,
-		Secrets: refs, Detail: fmt.Sprintf("Always allow %q for %d uses a day, %d days", req.App, perDay, days),
+		Secrets: refs, Origin: req.Origin, Detail: fmt.Sprintf("Always allow %q for %d uses a day, %d days", req.App, perDay, days),
 	})
 	base := ledger.Entry{Rule: name, Class: string(class), Secrets: refs, Program: program}
 	if err != nil || !ok {
@@ -152,7 +152,7 @@ func (s *Server) revoke(req Request) Response {
 
 // unlock needs the owner's approval; only that clears a lock.
 func (s *Server) unlock(req Request) Response {
-	method, ok, err := s.cfg.Approver.Approve(context.Background(), Prompt{Kind: "unlock", App: req.App, Detail: fmt.Sprintf("Unlock session %q", req.Session)})
+	method, ok, err := s.cfg.Approver.Approve(context.Background(), Prompt{Kind: "unlock", App: req.App, Origin: req.Origin, Detail: fmt.Sprintf("Unlock session %q", req.Session)})
 	if err != nil || !ok {
 		return refuse("unlock not approved", "the owner approves with Touch ID")
 	}

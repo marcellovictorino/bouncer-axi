@@ -11,16 +11,19 @@ import (
 )
 
 type fakeEnv struct {
-	calls []broker.Request
-	resp  broker.Response
+	sockets []string
+	calls   []broker.Request
+	resp    broker.Response
 }
 
-func (f *fakeEnv) Call(_ string, r broker.Request, _ time.Duration) (broker.Response, error) {
+func (f *fakeEnv) Call(s string, r broker.Request, _ time.Duration) (broker.Response, error) {
+	f.sockets = append(f.sockets, s)
 	f.calls = append(f.calls, r)
 	return f.resp, nil
 }
 func (f *fakeEnv) Serve(string, io.Writer) int { return 0 }
 func (f *fakeEnv) PID() (int, int)             { return 10, 1 }
+func (f *fakeEnv) Host() string                { return "second-mac" }
 
 func do(f *fakeEnv, args ...string) (int, string) {
 	var out bytes.Buffer
@@ -79,5 +82,21 @@ func TestRunOutputAndExitStatus(t *testing.T) {
 	code, out := do(f, "run", "--reason", "x", "--", "/bin/echo")
 	if code != 1 || !strings.Contains(out, "exit: 3") || !strings.Contains(out, "  a\n  b\n") {
 		t.Fatalf("code=%d %q", code, out)
+	}
+}
+
+// B2: BOUNCER_SOCKET points the command at a forwarded socket, and the request names
+// this computer so the owner's dialog can show where it came from.
+func TestForwardedSocketAndOrigin(t *testing.T) {
+	f := &fakeEnv{resp: broker.Response{Status: broker.StatusDone}}
+	getenv := func(k string) string {
+		return map[string]string{"BOUNCER_SOCKET": "/tmp/fwd.sock", "BOUNCER_HOME": "/nonexistent", "SSH_CONNECTION": "10.0.0.7 51234 10.0.0.2 22"}[k]
+	}
+	var out bytes.Buffer
+	if code := dispatch([]string{"status"}, &out, getenv, f); code != 0 {
+		t.Fatalf("code=%d %q", code, out.String())
+	}
+	if f.sockets[0] != "/tmp/fwd.sock" || f.calls[0].Origin != "second-mac" || f.calls[0].SSHConn != "10.0.0.7 51234 10.0.0.2 22" {
+		t.Errorf("socket=%q origin=%q", f.sockets[0], f.calls[0].Origin)
 	}
 }
