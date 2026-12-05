@@ -144,3 +144,23 @@ func TestSkillAndHookNeedAnArgument(t *testing.T) {
 		t.Errorf("code=%d %q", code, out)
 	}
 }
+
+// Found by review: a program path with a space (Application Support) must stay one shell
+// word in the hook command, or Claude Code cannot run the hook.
+func TestSetupQuotesProgramPathsWithSpaces(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	code, out := do(&fakeEnv{}, "setup", "--settings", path, "--command", "/Users/o'neil/Library/Application Support/b/bouncer-axi")
+	b, _ := os.ReadFile(path)
+	var s struct {
+		Hooks map[string][]struct {
+			Hooks []struct{ Command string } `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(b, &s); err != nil || code != 0 {
+		t.Fatalf("code=%d %q %v", code, out, err)
+	}
+	want := `'/Users/o'\''neil/Library/Application Support/b/bouncer-axi' hook pretooluse`
+	if got := s.Hooks["PreToolUse"][0].Hooks[0].Command; got != want {
+		t.Errorf("got %q want %q", got, want)
+	}
+}

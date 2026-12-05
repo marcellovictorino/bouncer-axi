@@ -155,6 +155,7 @@ func installHooks(path, bin string) (changed bool, err error) {
 		hooks[event] = append(list, entry)
 		changed = true
 	}
+	bin = shellWord(bin)
 	add("PreToolUse", "Bash", bin+" hook pretooluse")
 	add("SessionStart", "", bin+" hook session-start")
 	if !changed {
@@ -229,4 +230,15 @@ func sessionStart(bhome string, getenv func(string) string, out io.Writer, e env
 	}}
 	_ = json.NewEncoder(out).Encode(reply)
 	return 0
+}
+
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,-]+$`)
+
+// shellWord quotes a path for the shell that runs the hook command, so a program folder
+// with a space in it (common on macOS) stays one word.
+func shellWord(s string) string {
+	if plainWord.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
