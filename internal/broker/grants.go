@@ -174,8 +174,16 @@ func (s *Server) status(req Request) Response {
 	if ss.locked {
 		locked = "yes"
 	}
+	// Only grants that can still be used: expired ones are never pruned, and a caller
+	// that names its app sees only its own.
+	active := 0
+	for _, g := range s.grants {
+		if s.cfg.Now().Before(g.Expires) && (req.App == "" || g.App == req.App) {
+			active++
+		}
+	}
 	return Response{Status: StatusDone, Data: map[string]string{
-		"grants":   strconv.Itoa(len(s.grants)),
+		"grants":   strconv.Itoa(active),
 		"rules":    strconv.Itoa(len(s.cfg.Rules.Rules)),
 		"routes":   strconv.Itoa(len(s.cfg.Rules.Routes)),
 		"never":    strconv.Itoa(len(s.cfg.Rules.Never)),

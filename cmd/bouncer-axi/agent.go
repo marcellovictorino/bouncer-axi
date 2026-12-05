@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -64,11 +65,12 @@ description: For the owner. Use when shaping an Always allow (standing grant) fo
 A grant lets one app run one rule without asking, up to a daily limit, for at most 90 days. Only an approved Touch ID prompt creates one; this skill drafts it and never runs grant itself.
 
 1. Read the past uses of the rule: the ledger file (ledger.jsonl in the broker's folder), the lines with that rule name. Note the app, the count per day and the reasons.
-2. Pick the narrowest rule or route that covers the job. Prefer an exact route and a dedicated key with only the rights the job uses.
+2. Pick the narrowest rule or route that covers the job, and prefer a draft, staging or alpha target to production.
 3. Set --per-day near the highest daily use you saw, and --days to 90 or less.
 4. Warn the owner if the rule touches the never-list, is irreversible, or uses a broad key. Read and disclose rules cannot be granted.
-5. Draft the command for the owner to run: grant --app <app> --rule <rule> --per-day <n> --days <n>. The owner confirms with Touch ID.
-6. A grant is not a way round the never-list, and a call outside it, or over its limit, still asks.
+5. Suggest a dedicated key: a fine-grained GitHub token limited to the repositories and permissions the job uses, or a separate 1Password item.
+6. Draft the command for the owner to run: grant --app <app> --rule <rule> --per-day <n> --days <n>. The owner confirms with Touch ID.
+7. A grant is not a way round the never-list, and a call outside it, or over its limit, still asks.
 `
 
 func skillText(name string) (string, bool) {
@@ -144,7 +146,7 @@ func installHooks(path, bin string) (changed bool, err error) {
 	add := func(event, matcher, cmd string) {
 		list, _ := hooks[event].([]any)
 		for _, g := range list {
-			if b, _ := json.Marshal(g); strings.Contains(string(b), cmd) {
+			if hasCommand(g, cmd) {
 				return
 			}
 		}
@@ -162,14 +164,17 @@ func installHooks(path, bin string) (changed bool, err error) {
 		return false, nil
 	}
 	settings["hooks"] = hooks
-	b, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false) // keep the owner's existing commands (a && b, 2>&1) as written
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(settings); err != nil {
 		return false, err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return false, err
 	}
-	return true, os.WriteFile(path, append(b, '\n'), 0o644)
+	return true, os.WriteFile(path, buf.Bytes(), 0o644)
 }
 
 // agentCommand runs skill, hook and setup. done is false for every other command.
@@ -241,4 +246,17 @@ func shellWord(s string) string {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// hasCommand reports whether a settings hook group already runs cmd. It compares decoded
+// command strings, so a path with characters JSON escapes still matches.
+func hasCommand(group any, cmd string) bool {
+	g, _ := group.(map[string]any)
+	list, _ := g["hooks"].([]any)
+	for _, h := range list {
+		if m, _ := h.(map[string]any); m != nil && m["command"] == cmd {
+			return true
+		}
+	}
+	return false
 }

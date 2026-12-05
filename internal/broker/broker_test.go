@@ -436,3 +436,24 @@ func TestGrantAndUnlockPromptsCarryOrigin(t *testing.T) {
 		t.Errorf("origin missing from prompts: %+v", ap.shown)
 	}
 }
+
+// B3: session start says "active grants", so status counts only grants that can still
+// be used by the asking app, not expired ones or another app's.
+func TestStatusCountsOnlyActiveGrantsOfTheApp(t *testing.T) {
+	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	ap := &scripted{answers: []bool{true, true, true}}
+	s, _ := newServer(t, ap, func() time.Time { return now })
+	s.Do(Request{Op: "grant", App: "games", Rule: "publish", Days: 1})
+	s.Do(Request{Op: "grant", App: "other", Rule: "publish", Days: 10})
+	s.Do(Request{Op: "grant", App: "games", Rule: "echo-read", Days: 10}) // refused: reads get no grant
+	if got := s.Do(Request{Op: "status", Session: "s1", App: "games"}).Data["grants"]; got != "1" {
+		t.Errorf("games has one active grant, got %s", got)
+	}
+	now = now.Add(48 * time.Hour)
+	if got := s.Do(Request{Op: "status", Session: "s1", App: "games"}).Data["grants"]; got != "0" {
+		t.Errorf("the expired grant must not count, got %s", got)
+	}
+	if got := s.Do(Request{Op: "status", Session: "s1"}).Data["grants"]; got != "1" {
+		t.Errorf("an unnamed app sees every unexpired grant (other's), got %s", got)
+	}
+}

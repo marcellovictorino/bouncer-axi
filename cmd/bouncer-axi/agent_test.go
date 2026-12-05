@@ -164,3 +164,32 @@ func TestSetupQuotesProgramPathsWithSpaces(t *testing.T) {
 		t.Errorf("got %q want %q", got, want)
 	}
 }
+
+// Found by review: setup must not rewrite the owner's commands (a && b, 2>&1), and a
+// program path JSON would escape must still be added only once.
+func TestSetupKeepsOwnerCommandsAndStaysIdempotentForOddPaths(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"a && b 2>&1 <in"}]}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"changed: true", "changed: false"} {
+		code, out := do(&fakeEnv{}, "setup", "--settings", path, "--command", `/opt/a&b "x"/bouncer-axi`)
+		if code != 0 || !strings.Contains(out, want) {
+			t.Fatalf("code=%d %q, want %s", code, out, want)
+		}
+	}
+	b, _ := os.ReadFile(path)
+	if !strings.Contains(string(b), "a && b 2>&1 <in") || strings.Count(string(b), "hook pretooluse") != 1 {
+		t.Errorf("owner command rewritten or hook added twice:\n%s", b)
+	}
+}
+
+// The grant skill carries the approved plan's advice on targets and keys.
+func TestGrantSkillAdvisesStagingTargetsAndDedicatedKeys(t *testing.T) {
+	text, _ := skillText("grant")
+	for _, want := range []string{"draft, staging or alpha", "fine-grained GitHub token", "separate 1Password item"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("grant skill lacks %q", want)
+		}
+	}
+}
