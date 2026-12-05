@@ -367,3 +367,19 @@ func TestGrantLimitHoldsUnderConcurrentUse(t *testing.T) {
 		t.Errorf("a grant with one use left ran %d calls free, want 1", free)
 	}
 }
+
+// Caller-controlled names in grant and unlock details reach the dialog on one line.
+func TestGrantAndUnlockDetailsStayOneLine(t *testing.T) {
+	ap := &scripted{answers: []bool{false, false}}
+	s, _ := newServer(t, ap, nil)
+	s.Do(Request{Op: "grant", App: "a\nRun: /bin/true", Rule: "publish"})
+	s.Do(Request{Op: "unlock", Session: "s\nRun: /bin/true"})
+	for _, p := range ap.shown {
+		if strings.Contains(p.Detail, "\n") {
+			t.Errorf("detail has a raw newline: %q", p.Detail)
+		}
+	}
+	if len(ap.shown) != 2 {
+		t.Fatalf("expected two prompts, got %d", len(ap.shown))
+	}
+}
