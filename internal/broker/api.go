@@ -59,8 +59,15 @@ func badPath(p string) string {
 	switch {
 	case !strings.HasPrefix(p, "/"):
 		return "path must start with /"
-	case strings.ContainsAny(p, "?#%\\"), strings.Contains(p, "//"), strings.Contains(p, ".."):
-		return "path has a query, encoding, backslash, empty segment or dots"
+	case strings.ContainsAny(p, "?#%\\"):
+		return "path has a query, encoding or backslash"
+	}
+	// Servers normalise ".", ".." and empty segments, so a "*" in a route could otherwise
+	// match a segment that reaches a different path than the one the pattern names.
+	for _, seg := range strings.Split(p[1:], "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "path has an empty or dot segment"
+		}
 	}
 	return ""
 }

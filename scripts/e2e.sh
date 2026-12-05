@@ -17,7 +17,8 @@ pid=$!
 i=0; while [ ! -S "$d/home/run/broker.sock" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
 b="$d/bouncer-axi"
 echo "--- read runs free, value masked"; "$b" run --reason e2e -- /bin/sh -c 'echo token=$TOKEN' | tee "$d/r1"
-grep -q "token=\[masked\]" "$d/r1"; ! grep -q s3cr3t "$d/r1"
+grep -q "token=\[masked\]" "$d/r1"
+if grep -q s3cr3t "$d/r1"; then echo "FAIL: output carries the secret"; exit 1; fi
 echo "--- never-list refused"; "$b" run --reason e2e -- /bin/sh -c 'rm -rf /prod' | tee "$d/r2" || true
 grep -q "never-list" "$d/r2"
 echo "--- outside any rule"; "$b" run --reason e2e -- /bin/sh -c 'echo other' | tee "$d/r3" || true
@@ -26,6 +27,6 @@ echo "--- unknown flag fails before the broker"; "$b" run --nope x | tee "$d/r4"
 grep -q '"--nope"' "$d/r4"
 echo "--- status"; "$b" status
 echo "--- ledger has lines and no value"; wc -l < "$d/home/ledger.jsonl"
-! grep -q s3cr3t "$d/home/ledger.jsonl"
+if grep -q s3cr3t "$d/home/ledger.jsonl"; then echo "FAIL: ledger carries the secret"; exit 1; fi
 grep -q '"decision":"allowed"' "$d/home/ledger.jsonl"
 echo "e2e ok"

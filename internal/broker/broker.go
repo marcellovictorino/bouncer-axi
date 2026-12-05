@@ -16,6 +16,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -40,7 +41,8 @@ type Prompt struct {
 	Detail  string
 }
 
-// Approver asks the owner. Method is how they proved it: touchid or password.
+// Approver asks the owner. Method is the policy that actually succeeded: touchid for a
+// fingerprint, password for the account password or Apple Watch fallback.
 type Approver interface {
 	Approve(ctx context.Context, p Prompt) (method string, ok bool, err error)
 }
@@ -196,6 +198,7 @@ func (s *Server) entry(req Request, e ledger.Entry) ledger.Entry {
 	if u, err := user.Current(); err == nil {
 		e.Executor = u.Username
 	}
+	e.Dir = req.Dir
 	e.PID, e.PPID = req.PID, req.PPID
 	e.Computer, _ = os.Hostname()
 	e.OS = runtime.GOOS + "/" + runtime.GOARCH
@@ -349,18 +352,8 @@ func secretRefs(r *policy.Rule) []string {
 	for _, ref := range r.Env {
 		out = append(out, ref)
 	}
-	sortStrings(out)
+	sort.Strings(out)
 	return out
-}
-
-func sortStrings(a []string) {
-	for i := range a {
-		for j := i + 1; j < len(a); j++ {
-			if a[j] < a[i] {
-				a[i], a[j] = a[j], a[i]
-			}
-		}
-	}
 }
 
 func (s *Server) refusal(req Request, e ledger.Entry, cause, next string) Response {

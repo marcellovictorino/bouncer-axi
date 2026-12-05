@@ -93,10 +93,17 @@ func Load(path string) (*Rules, error) {
 	if err := json.Unmarshal(b, &r); err != nil {
 		return nil, fmt.Errorf("rules: %w", err)
 	}
-	for _, x := range r.Rules {
+	names := map[string]bool{}
+	for i := range r.Rules {
+		x := &r.Rules[i]
+		if names[x.Name] {
+			return nil, fmt.Errorf("rule %q: name is used twice; a grant is found by name", x.Name)
+		}
+		names[x.Name] = true
 		if !filepath.IsAbs(x.Program) {
 			return nil, fmt.Errorf("rule %q: program must be an absolute path", x.Name)
 		}
+		x.Program = realPath(x.Program)
 		switch x.Class {
 		case Read, Write, Disclose, Irreversible:
 		default:
@@ -104,6 +111,10 @@ func Load(path string) (*Rules, error) {
 		}
 	}
 	for _, x := range r.Routes {
+		if names[x.Name] {
+			return nil, fmt.Errorf("route %q: name is used twice; a grant is found by name", x.Name)
+		}
+		names[x.Name] = true
 		if !strings.HasPrefix(x.Base, "https://") && !strings.HasPrefix(x.Base, "http://127.0.0.1") {
 			return nil, fmt.Errorf("route %q: base must be https (http only for 127.0.0.1)", x.Name)
 		}
@@ -116,7 +127,22 @@ func Load(path string) (*Rules, error) {
 			return nil, fmt.Errorf("route %q: class must be read, write or irreversible (disclose would print the key)", x.Name)
 		}
 	}
+	for i := range r.Never {
+		if r.Never[i].Program != "" {
+			r.Never[i].Program = realPath(r.Never[i].Program)
+		}
+	}
 	return &r, nil
+}
+
+// realPath resolves symlinks the way a request's program is resolved, so a rule written
+// with a Homebrew link path matches, and a never-list entry cannot be missed through a link.
+// A path that does not resolve is kept as written; no request can resolve to it either.
+func realPath(p string) string {
+	if q, err := filepath.EvalSymlinks(p); err == nil {
+		return q
+	}
+	return p
 }
 
 // Matches reports whether args fit the pattern.

@@ -18,6 +18,7 @@ type Entry struct {
 	Session     string   `json:"session"`
 	App         string   `json:"app"`
 	Task        string   `json:"task,omitempty"`
+	Dir         string   `json:"dir,omitempty"`
 	Program     string   `json:"program,omitempty"`
 	Args        []string `json:"args,omitempty"`
 	Secrets     []string `json:"secrets,omitempty"`

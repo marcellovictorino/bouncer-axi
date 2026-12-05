@@ -12,7 +12,7 @@ import (
 // Session, App and Task describe the caller; today they come from the
 // launcher's environment and are not verified (see README).
 type Request struct {
-	Op      string   `json:"op"` // run, wait, grant, revoke, unlock, status
+	Op      string   `json:"op"` // run, api, wait, grant, revoke, unlock, status
 	Session string   `json:"session,omitempty"`
 	App     string   `json:"app,omitempty"`
 	Task    string   `json:"task,omitempty"`

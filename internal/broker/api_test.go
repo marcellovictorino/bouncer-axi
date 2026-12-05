@@ -66,7 +66,10 @@ func TestRelayHoldsCallToItsRoute(t *testing.T) {
 		{"GET", "/v1/send", "outside any route"}, // the never entry is for POST only
 		{"DELETE", "/v1/drafts/42", "outside any route"},
 		{"GET", "/v1/drafts/42/extra", "outside any route"},
-		{"GET", "/v1/drafts/../send", "dots"},
+		{"GET", "/v1/drafts/../send", "dot segment"},
+		{"GET", "/v1/drafts/.", "dot segment"},
+		{"GET", "/v1/drafts/", "empty or dot segment"},
+		{"GET", "/v1//drafts/1", "empty or dot segment"},
 		{"GET", "/v1/drafts/%2e%2e/send", "encoding"},
 		{"GET", "/v1/drafts/1?x=1", "query"},
 	}

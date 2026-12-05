@@ -80,7 +80,7 @@ func newServer(t *testing.T, ap *scripted, now func() time.Time) (*Server, strin
 }
 
 func req(op string, args []string) Request {
-	return Request{Op: op, Session: "s1", App: "games", Task: "publish game", Program: "/bin/sh", Args: args, Reason: "test"}
+	return Request{Op: op, Session: "s1", App: "games", Task: "publish game", Program: "/bin/sh", Args: args, Reason: "test", Dir: "/tmp"}
 }
 
 func ledgerText(t *testing.T, dir string) string {
@@ -274,7 +274,7 @@ func TestLedgerWrittenBeforeReleaseAndHoldsNoValue(t *testing.T) {
 	if strings.Contains(text, secret) {
 		t.Error("ledger holds the secret value")
 	}
-	for _, f := range []string{`"time_utc"`, `"executor"`, `"computer"`, `"os"`, `"broker_version"`, `"reason":"test"`, `"fingerprint"`} {
+	for _, f := range []string{`"time_utc"`, `"executor"`, `"computer"`, `"os"`, `"broker_version"`, `"reason":"test"`, `"fingerprint"`, `"dir":"/tmp"`} {
 		if !strings.Contains(text, f) {
 			t.Errorf("ledger lacks %s", f)
 		}

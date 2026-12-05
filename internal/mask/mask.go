@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"net/url"
+	"sort"
 	"strings"
 )
 
@@ -40,13 +41,7 @@ func Apply(s string, values []string) string {
 	for _, v := range values {
 		all = append(all, Variants(v)...)
 	}
-	for i := range all { // longest first so a variant containing another is covered whole
-		for j := i + 1; j < len(all); j++ {
-			if len(all[j]) > len(all[i]) {
-				all[i], all[j] = all[j], all[i]
-			}
-		}
-	}
+	sort.Slice(all, func(i, j int) bool { return len(all[i]) > len(all[j]) }) // longest first so a variant containing another is covered whole
 	for _, v := range all {
 		if v != "" {
 			s = strings.ReplaceAll(s, v, Replacement)
