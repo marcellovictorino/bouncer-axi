@@ -23,8 +23,9 @@ commands:
   grant --app <app> --rule <rule> [--per-day <n>] [--days <n>]   owner only: Always allow, needs Touch ID
   revoke --app <app> --rule <rule>                          remove a grant
   unlock                                                    owner only: clear a locked session, needs Touch ID
+  report [--since <n>d]                                     weekly summary of uses, grants and refusals, no secret values
   serve                                                     start the broker (the owner's login session)
-  skill <usage|grant>                                       print an agent skill, generated from this view
+  skill <usage|grant|audit-setup|audit-prompt>               print an agent skill or the audit prompt, generated from this view
   hook <pretooluse|session-start>                           Claude Code hooks; read the event on stdin
   setup --settings <file> [--command <path>]                owner only: add the two hooks to a Claude Code settings file
 environment: BOUNCER_HOME, BOUNCER_SOCKET (a forwarded broker socket), BOUNCER_SESSION, BOUNCER_APP, BOUNCER_TASK
@@ -59,6 +60,7 @@ var commands = map[string]spec{
 	"revoke": {flags: map[string]bool{"--app": true, "--rule": true}},
 	"unlock": {flags: map[string]bool{}},
 	"serve":  {flags: map[string]bool{}},
+	"report": {flags: map[string]bool{"--since": true}},
 	"skill":  {flags: map[string]bool{}, minPos: 1},
 	"hook":   {flags: map[string]bool{}, minPos: 1},
 	"setup":  {flags: map[string]bool{"--settings": true, "--command": true}},
@@ -111,7 +113,7 @@ func dispatch(args []string, out io.Writer, getenv func(string) string, e env) i
 		return usage(out, bad, v)
 	}
 	if len(rest) < sp.minPos {
-		return usage(out, "missing argument", map[string]string{"wait": "wait <id>", "skill": "skill <usage|grant>", "hook": "hook <pretooluse|session-start>"}[cmd])
+		return usage(out, "missing argument", map[string]string{"wait": "wait <id>", "skill": "skill <usage|grant|audit-setup|audit-prompt>", "hook": "hook <pretooluse|session-start>"}[cmd])
 	}
 	bhome := getenv("BOUNCER_HOME")
 	if bhome == "" {
@@ -157,8 +159,14 @@ func dispatch(args []string, out io.Writer, getenv func(string) string, e env) i
 		timeout = 3 * time.Minute
 	case "unlock":
 		timeout = 3 * time.Minute
+	case "report":
+		days, ok := sinceDays(flags["--since"])
+		if !ok {
+			return usage(out, fmt.Sprintf("bad --since %q", flags["--since"]), "report --since 7d (a number of days, 1 to 366)")
+		}
+		req.Days = days
 	}
-	if req.Session == "" && (cmd == "run" || cmd == "api" || cmd == "status" || cmd == "unlock") {
+	if req.Session == "" && (cmd == "run" || cmd == "api" || cmd == "status" || cmd == "unlock" || cmd == "report") {
 		req.Session = "default"
 	}
 	sock := getenv("BOUNCER_SOCKET")
@@ -241,4 +249,13 @@ func render(out io.Writer, r broker.Response) int {
 		return 0
 	}
 	return 1
+}
+
+// sinceDays reads "7d" or "7"; empty means a week.
+func sinceDays(s string) (int, bool) {
+	if s == "" {
+		return 7, true
+	}
+	n, err := strconv.Atoi(strings.TrimSuffix(s, "d"))
+	return n, err == nil && n >= 1 && n <= 366
 }

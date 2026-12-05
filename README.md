@@ -2,7 +2,7 @@
 
 bouncer-axi is a command-line broker that gives agents secrets without ever showing them. 1Password is the store that holds the secrets. Reads and pre-approved writes run on their own; any other write needs Touch ID (or the Mac password when no fingerprint reader is available) for that use, and every use is recorded in a ledger before the secret is released.
 
-Status: early. The broker core works (slice B1): rules, classes, standing grants, a never-list, a denial budget, an append-only ledger, output masking, an API relay and a 1Password backend. Slice B2 adds second-computer access over SSH, and slice B3 agent skills and Claude Code hooks. Still to come: the weekly summary. See [VISION.md](VISION.md) for goals and non-goals.
+Status: early. The broker core works (slice B1): rules, classes, standing grants, a never-list, a denial budget, an append-only ledger, output masking, an API relay and a 1Password backend. Slice B2 adds second-computer access over SSH, slice B3 agent skills and Claude Code hooks, and slice B4 the weekly summary and audit. See [VISION.md](VISION.md) for goals and non-goals.
 
 ## How it works
 
@@ -51,3 +51,9 @@ The first path after `-R` is created on the second computer (write out that comp
 `bouncer-axi setup --settings <file>` is the only thing that installs the two Claude Code hooks, and only into the settings file you name; running it twice changes nothing and your other settings stay. The `PreToolUse` hook denies a shell command that reads a secret directly (`op read`, `op item get`, `op inject`, `op run`, `security find-generic-password`) and points the agent to the broker. The `SessionStart` hook tells the session how many grants exist and whether it is locked.
 
 The hooks guard honest agents only: a hijacked agent can run a shell command around them. The broker's rules are the control.
+
+## Weekly summary and audit
+
+`bouncer-axi report --since 7d` prints the period's counts and the change from the one before, the rules used with their class, apps, approval methods, computers, networks and stated reasons, each grant's use and when it was last used, refusals by task, and computers not seen before. It runs without a prompt, changes nothing and prints no secret value; reasons are shown as the agent wrote them. An empty period says `uses: 0`, never blank output. The ledger file itself stays in the broker's folder.
+
+`audit/weekly-prompt.md` is a ready prompt that reads only that output and ends with one card of recommendations for the owner to apply with Touch ID. The `bouncer-audit-setup` skill walks through scheduling it weekly as an Infinitary automation or a Claude scheduled task and checking that it works. Both are generated from the program, and CI fails when they are stale.

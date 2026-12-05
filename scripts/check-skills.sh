@@ -1,11 +1,11 @@
 #!/bin/sh
-# Fails when the committed skills differ from what the program generates now.
+# Fails when the committed skills or audit prompt differ from what the program generates now.
 set -e
 d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
 sh scripts/gen-skills.sh "$d"
-for s in usage grant; do
-  if ! diff -u "skills/bouncer-$s/SKILL.md" "$d/bouncer-$s/SKILL.md"; then
-    echo "error: skills/bouncer-$s/SKILL.md is stale; run scripts/gen-skills.sh"; exit 1
+for f in skills/bouncer-usage/SKILL.md skills/bouncer-grant/SKILL.md skills/bouncer-audit-setup/SKILL.md audit/weekly-prompt.md; do
+  if ! diff -u "$f" "$d/$f"; then
+    echo "error: $f is stale; run scripts/gen-skills.sh"; exit 1
   fi
 done
-echo "ok: skills match the program"
+echo "ok: skills and audit prompt match the program"

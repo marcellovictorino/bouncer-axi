@@ -26,6 +26,12 @@ grep -q "outside any rule" "$d/r3"
 echo "--- unknown flag fails before the broker"; "$b" run --nope x | tee "$d/r4" || true
 grep -q '"--nope"' "$d/r4"
 echo "--- status"; "$b" status
+echo "--- weekly summary: counts, no value, no prompt"; "$b" report --since 7d | tee "$d/r5"
+grep -q "uses: 1 (previous 7d: 0, change +1)" "$d/r5"
+grep -q "rule echo-read: uses 1" "$d/r5"
+grep -q "refused: 2 (never-list 1" "$d/r5"
+if grep -q s3cr3t "$d/r5"; then echo "FAIL: summary carries the secret"; exit 1; fi
+echo "--- bad period is a usage error"; if "$b" report --since soon > "$d/r6"; then echo "FAIL: accepted"; exit 1; fi; grep -q "bad --since" "$d/r6"
 echo "--- ledger has lines and no value"; wc -l < "$d/home/ledger.jsonl"
 if grep -q s3cr3t "$d/home/ledger.jsonl"; then echo "FAIL: ledger carries the secret"; exit 1; fi
 grep -q '"decision":"allowed"' "$d/home/ledger.jsonl"

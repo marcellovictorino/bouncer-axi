@@ -17,8 +17,9 @@ You never hold secrets. Ask the broker to run the command, or to call the API, a
   grant --app <app> --rule <rule> [--per-day <n>] [--days <n>]   owner only: Always allow, needs Touch ID
   revoke --app <app> --rule <rule>                          remove a grant
   unlock                                                    owner only: clear a locked session, needs Touch ID
+  report [--since <n>d]                                     weekly summary of uses, grants and refusals, no secret values
   serve                                                     start the broker (the owner's login session)
-  skill <usage|grant>                                       print an agent skill, generated from this view
+  skill <usage|grant|audit-setup|audit-prompt>               print an agent skill or the audit prompt, generated from this view
   hook <pretooluse|session-start>                           Claude Code hooks; read the event on stdin
   setup --settings <file> [--command <path>]                owner only: add the two hooks to a Claude Code settings file
 ```

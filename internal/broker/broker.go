@@ -178,8 +178,10 @@ func (s *Server) Do(req Request) Response {
 		return s.unlock(req)
 	case "status":
 		return s.status(req)
+	case "report":
+		return s.report(req)
 	}
-	return Response{Status: StatusError, Exit: 2, Cause: fmt.Sprintf("unknown op %q", req.Op), Next: "valid: run, api, wait, grant, revoke, unlock, status"}
+	return Response{Status: StatusError, Exit: 2, Cause: fmt.Sprintf("unknown op %q", req.Op), Next: "valid: run, api, wait, grant, revoke, unlock, status, report"}
 }
 
 func (s *Server) session(id string) *session {
