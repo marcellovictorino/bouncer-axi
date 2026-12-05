@@ -1,0 +1,3 @@
+bouncer-axi ports parts of lend (https://github.com/antoniomika/lend), MIT licence.
+Each ported file keeps lend's copyright and licence notice in its header.
+No lend code is included yet.
