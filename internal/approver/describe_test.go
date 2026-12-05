@@ -24,3 +24,11 @@ func TestDescribeQuotesInjectedNewlines(t *testing.T) {
 		t.Errorf("forged Run line in dialog: %q", got)
 	}
 }
+
+// B2: the owner sees which computer is asking, and a forged newline cannot add a line.
+func TestDescribeQuotesOrigin(t *testing.T) {
+	got := Describe(broker.Prompt{Kind: "use", Class: "write", Origin: "studio\nRun: /bin/true", Program: "/bin/sh"})
+	if !strings.Contains(got, `From computer: "studio\nRun: /bin/true"`) || strings.Count(got, "\nRun:") != 1 {
+		t.Errorf("origin not shown quoted: %q", got)
+	}
+}

@@ -39,6 +39,7 @@ type Prompt struct {
 	Secrets []string
 	Class   string
 	Detail  string
+	Origin  string // computer the request came from, as the caller reports it
 }
 
 // Approver asks the owner. Method is the policy that actually succeeded: touchid for a
@@ -201,6 +202,7 @@ func (s *Server) entry(req Request, e ledger.Entry) ledger.Entry {
 	e.Dir = req.Dir
 	e.PID, e.PPID = req.PID, req.PPID
 	e.Computer, _ = os.Hostname()
+	e.Origin = req.Origin
 	e.OS = runtime.GOOS + "/" + runtime.GOARCH
 	e.Version = s.cfg.Version
 	e.LocalIP = localIP()
@@ -380,7 +382,7 @@ func (s *Server) pending(req Request, act *action, base ledger.Entry) Response {
 		defer cancel()
 		method, ok, err := s.cfg.Approver.Approve(ctx, Prompt{
 			Kind: "use", App: req.App, Task: req.Task, Program: act.label, Args: promptArgs(req), Dir: req.Dir,
-			Secrets: base.Secrets, Class: base.Class,
+			Secrets: base.Secrets, Class: base.Class, Origin: req.Origin,
 		})
 		switch {
 		case err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded), err == nil && !ok && ctx.Err() != nil:

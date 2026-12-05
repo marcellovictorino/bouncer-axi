@@ -33,6 +33,7 @@ type Entry struct {
 	PID         int      `json:"pid,omitempty"`
 	PPID        int      `json:"ppid,omitempty"`
 	Computer    string   `json:"computer,omitempty"`
+	Origin      string   `json:"origin,omitempty"` // computer the command ran on, when not the broker's
 	OS          string   `json:"os,omitempty"`
 	Version     string   `json:"broker_version,omitempty"`
 	LocalIP     string   `json:"local_ip,omitempty"`

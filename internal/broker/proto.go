@@ -30,6 +30,9 @@ type Request struct {
 	WaitSec int      `json:"wait_sec,omitempty"`
 	PID     int      `json:"pid,omitempty"`
 	PPID    int      `json:"ppid,omitempty"`
+	// Origin names the computer the command ran on. Over an SSH-forwarded socket this is
+	// the second computer; the client reports it, so it is a label, not proof.
+	Origin string `json:"origin,omitempty"`
 }
 
 // Response statuses.

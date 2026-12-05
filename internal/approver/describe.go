@@ -29,6 +29,9 @@ func Describe(p broker.Prompt) string {
 	if p.App != "" {
 		fmt.Fprintf(&b, "App: %s\n", strconv.Quote(p.App))
 	}
+	if p.Origin != "" {
+		fmt.Fprintf(&b, "From computer: %s\n", strconv.Quote(p.Origin))
+	}
 	if p.Program != "" {
 		fmt.Fprintf(&b, "Run: %s\n", strconv.Quote(p.Program))
 		for _, a := range p.Args {

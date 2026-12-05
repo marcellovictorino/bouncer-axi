@@ -383,3 +383,20 @@ func TestGrantAndUnlockDetailsStayOneLine(t *testing.T) {
 		t.Fatalf("expected two prompts, got %d", len(ap.shown))
 	}
 }
+
+// B2: a request from a second computer shows that computer in the dialog and in the
+// ledger, so the owner can tell which machine is asking.
+func TestOriginReachesPromptAndLedger(t *testing.T) {
+	ap := &scripted{answers: []bool{true}}
+	s, dir := newServer(t, ap, nil)
+	r := req("run", sh(`echo published`))
+	r.Origin = "studio-mac"
+	p := s.Do(r)
+	s.Do(Request{Op: "wait", ID: p.ID, WaitSec: 5})
+	if ap.shown[0].Origin != "studio-mac" {
+		t.Errorf("prompt lacks the computer: %+v", ap.shown[0])
+	}
+	if !strings.Contains(ledgerText(t, dir), `"origin":"studio-mac"`) {
+		t.Error("ledger lacks the originating computer")
+	}
+}
