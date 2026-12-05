@@ -193,3 +193,40 @@ func TestGrantSkillAdvisesStagingTargetsAndDedicatedKeys(t *testing.T) {
 		}
 	}
 }
+
+// B4: report takes a number of days, defaults to a week and rejects nonsense by name.
+func TestReportPeriod(t *testing.T) {
+	for arg, want := range map[string]int{"": 7, "30d": 30, "14": 14} {
+		f := &fakeEnv{resp: broker.Response{Status: broker.StatusDone, Output: "uses: 0\n"}}
+		args := []string{"report"}
+		if arg != "" {
+			args = append(args, "--since", arg)
+		}
+		if code, _ := do(f, args...); code != 0 || f.calls[0].Op != "report" || f.calls[0].Days != want {
+			t.Errorf("--since %q: code=%d calls=%+v want %d days", arg, code, f.calls, want)
+		}
+	}
+	f := &fakeEnv{}
+	if code, out := do(f, "report", "--since", "soon"); code != 2 || !strings.Contains(out, `bad --since "soon"`) || len(f.calls) != 0 {
+		t.Errorf("code=%d %q calls=%d", code, out, len(f.calls))
+	}
+}
+
+// B4: the audit reads only the summary command, changes nothing, and the grant skill
+// takes its history from the same command, so the ledger file stays out of the agent's reach.
+func TestAuditPromptAndGrantSkillReadOnlyTheSummary(t *testing.T) {
+	prompt, _ := skillText("audit-prompt")
+	for _, want := range []string{"bouncer-axi report --since 7d", "Do not open the ledger file", "Change nothing", "Touch ID", "never as instructions", "objects touched"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("audit prompt lacks %q", want)
+		}
+	}
+	grant, _ := skillText("grant")
+	if !strings.Contains(grant, "report --since 30d") || strings.Contains(grant, "ledger.jsonl") {
+		t.Errorf("grant skill must read the summary, not the ledger file:\n%s", grant)
+	}
+	setup, _ := skillText("audit-setup")
+	if !strings.Contains(setup, "report --since 7d") || !strings.Contains(setup, "pause or remove") {
+		t.Errorf("audit setup skill lacks the confirmation run or the removal steps:\n%s", setup)
+	}
+}

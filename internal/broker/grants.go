@@ -202,3 +202,23 @@ func (s *Server) grantTarget(name string) (n string, c policy.Class, program str
 	}
 	return "", "", "", nil, nil, false
 }
+
+// report is the weekly summary. It reads the ledger and answers with counts only, never a
+// value, and needs no approval: it changes nothing. Req.Days is the period in days.
+func (s *Server) report(req Request) Response {
+	days := req.Days
+	if days <= 0 || days > 366 {
+		return Response{Status: StatusError, Exit: 2, Cause: "period must be 1 to 366 days", Next: "report --since 7d"}
+	}
+	entries, err := s.led.Read()
+	if err != nil {
+		return Response{Status: StatusError, Exit: 1, Cause: "ledger unreadable: " + err.Error(), Next: "the owner checks the ledger file"}
+	}
+	s.mu.Lock()
+	infos := make([]ledger.GrantInfo, 0, len(s.grants))
+	for _, g := range s.grants {
+		infos = append(infos, ledger.GrantInfo{ID: g.ID, App: g.App, Rule: g.Rule, PerDay: g.PerDay, Expires: g.Expires})
+	}
+	s.mu.Unlock()
+	return Response{Status: StatusDone, Output: ledger.Summarise(entries, s.cfg.Now(), days, infos)}
+}

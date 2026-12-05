@@ -185,6 +185,12 @@ func TestDenialBudgetLocksSession(t *testing.T) {
 	if r.Status != StatusRefused || !strings.Contains(r.Cause, "locked") {
 		t.Fatalf("session should be locked: %+v", r)
 	}
+	// The weekly report shows the lock: 3 refusals that built it, plus the refused request.
+	// A locked refusal is not counted toward the budget, so unlocking still clears it.
+	rep := s.Do(Request{Op: "report", Days: 7})
+	if !strings.Contains(rep.Output, "refused: 4 (never-list 0, session locked 1)") {
+		t.Errorf("the lock is missing from the report:\n%s", rep.Output)
+	}
 	if r := s.Do(Request{Op: "unlock", Session: "s1"}); r.Status != StatusDone {
 		t.Fatalf("unlock: %+v", r)
 	}
@@ -455,5 +461,32 @@ func TestStatusCountsOnlyActiveGrantsOfTheApp(t *testing.T) {
 	}
 	if got := s.Do(Request{Op: "status", Session: "s1"}).Data["grants"]; got != "1" {
 		t.Errorf("an unnamed app sees every unexpired grant (other's), got %s", got)
+	}
+}
+
+// B4: the owner's weekly summary comes from the real ledger through the broker, needs no
+// approval, and holds counts and names only.
+func TestReportSummarisesLedgerWithoutValuesOrPrompt(t *testing.T) {
+	ap := &scripted{}
+	s, _ := newServer(t, ap, nil)
+	s.Do(req("run", sh(`echo other`))) // outside any rule: refused, no prompt
+	r := Request{Op: "run", Session: "s1", App: "games", Task: "t", Program: "/bin/sh", Args: sh(`echo "token=$TOKEN"`), Reason: "check token", Dir: "/tmp"}
+	if got := s.Do(r); got.Status != StatusDone {
+		t.Fatalf("read rule should run free: %+v", got)
+	}
+	rep := s.Do(Request{Op: "report", Days: 7})
+	if rep.Status != StatusDone || ap.prompts() != 0 {
+		t.Fatalf("report must be free: %+v prompts=%d", rep, ap.prompts())
+	}
+	for _, want := range []string{"uses: 1 (previous 7d: 0, change +1)", "refused: 1", "rule echo-read: uses 1", `"check token" 1`, `objects "/bin/sh -c echo \"token=$TOKEN\""`, `folders "/tmp" 1`} {
+		if !strings.Contains(rep.Output, want) {
+			t.Errorf("summary lacks %q\n%s", want, rep.Output)
+		}
+	}
+	if strings.Contains(rep.Output, secret) {
+		t.Error("the summary carries the secret value")
+	}
+	if bad := s.Do(Request{Op: "report", Days: 0}); bad.Status != StatusError || bad.Exit != 2 {
+		t.Errorf("a missing period is a usage error: %+v", bad)
 	}
 }

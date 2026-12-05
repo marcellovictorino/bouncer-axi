@@ -1,11 +1,15 @@
 #!/bin/sh
-# Writes the agent skills from the program itself, so a skill cannot disagree with the
-# commands it describes. check-skills.sh fails when the committed copies are stale.
+# Writes the agent skills and the audit prompt from the program itself, so none can
+# disagree with the commands it describes. check-skills.sh fails when the committed
+# copies are stale.
 set -e
-out=${1:-skills}
-go build -o "${TMPDIR:-/tmp}/bouncer-gen.$$" ./cmd/bouncer-axi
-trap 'rm -f "${TMPDIR:-/tmp}/bouncer-gen.$$"' EXIT
-for s in usage grant; do
-  mkdir -p "$out/bouncer-$s"
-  "${TMPDIR:-/tmp}/bouncer-gen.$$" skill "$s" > "$out/bouncer-$s/SKILL.md"
+out=${1:-.}
+bin="${TMPDIR:-/tmp}/bouncer-gen.$$"
+go build -o "$bin" ./cmd/bouncer-axi
+trap 'rm -f "$bin"' EXIT
+for s in usage grant audit-setup; do
+  mkdir -p "$out/skills/bouncer-$s"
+  "$bin" skill "$s" > "$out/skills/bouncer-$s/SKILL.md"
 done
+mkdir -p "$out/audit"
+"$bin" skill audit-prompt > "$out/audit/weekly-prompt.md"
