@@ -1,5 +1,5 @@
 #!/bin/sh
-# Plan G6: go.mod must have no require block, so no outside packages.
+# VISION.md G6: go.mod must have no require block, so no outside packages.
 if grep -Eq '^[[:space:]]*(require|replace)\b' go.mod; then
   echo "error: go.mod declares dependencies (G6 allows none)"; exit 1
 fi

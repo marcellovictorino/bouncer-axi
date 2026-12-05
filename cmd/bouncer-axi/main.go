@@ -29,7 +29,11 @@ func run(args []string, stdout io.Writer) int {
 		_, _ = fmt.Fprintln(stdout, version)
 		return 0
 	default:
-		_, _ = fmt.Fprintf(stdout, "error: unknown argument %q\nvalid: --version (no arguments shows the home view)\n", args[0])
+		bad := args[0]
+		if args[0] == "--version" {
+			bad = args[1]
+		}
+		_, _ = fmt.Fprintf(stdout, "error: unknown argument %q\nvalid: --version (no arguments shows the home view)\n", bad)
 		return 2
 	}
 }

@@ -1,8 +1,10 @@
 #!/bin/sh
-# Plan B0: two builds of the same commit give identical bytes.
+# Two release builds, each with an empty Go build cache, give identical
+# archives (compared through checksums.txt), so no cache hit hides a difference.
 set -e
 d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
 for i in 1 2; do
-  CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -buildid=" -o "$d/b$i" ./cmd/bouncer-axi
+  GOCACHE="$d/cache$i" scripts/build-release.sh v0.0.0-check "$d/out$i"
 done
-cmp "$d/b1" "$d/b2" && echo "ok: reproducible build ($(shasum -a 256 "$d/b1" | cut -c1-16))"
+cmp "$d/out1/checksums.txt" "$d/out2/checksums.txt"
+echo "ok: reproducible archives"; cat "$d/out1/checksums.txt"

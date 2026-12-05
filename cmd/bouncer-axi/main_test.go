@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Plan section 8 (AXI): no-argument home view, fast --version, unknown input
+// Agent-facing CLI conventions (AXI): no-argument home view, fast --version, unknown input
 // fails by name with exit code 2 and the error on stdout.
 func TestRun(t *testing.T) {
 	cases := []struct {
@@ -18,6 +18,7 @@ func TestRun(t *testing.T) {
 		{"home view", nil, 0, "bouncer-axi:"},
 		{"version", []string{"--version"}, 0, "dev"},
 		{"unknown flag named", []string{"--nope"}, 2, `"--nope"`},
+		{"extra argument named", []string{"--version", "extra"}, 2, `"extra"`},
 	}
 	for _, c := range cases {
 		var out bytes.Buffer
