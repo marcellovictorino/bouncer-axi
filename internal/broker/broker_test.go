@@ -256,9 +256,13 @@ func TestGrantScope(t *testing.T) {
 	if ap.prompts() != before {
 		t.Error("grant uses must not prompt")
 	}
-	if r := s.Do(req("run", sh(`echo published`))); r.Status != StatusPending {
+	r = s.Do(req("run", sh(`echo published`)))
+	if r.Status != StatusPending {
 		t.Errorf("past the daily limit must ask: %+v", r)
 	}
+	// The ledger reads the clock when the prompt's answer is recorded, so the clock moves
+	// only once that answer is in.
+	s.Do(Request{Op: "wait", ID: r.ID, WaitSec: 5})
 	now = now.Add(11 * 24 * time.Hour)
 	if r := s.Do(req("run", sh(`echo published`))); r.Status != StatusPending {
 		t.Errorf("an expired grant must ask: %+v", r)
