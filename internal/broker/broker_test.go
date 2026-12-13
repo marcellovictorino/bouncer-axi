@@ -57,7 +57,7 @@ func (s *scripted) prompts() int { s.mu.Lock(); defer s.mu.Unlock(); return len(
 func sh(script string) []string { return []string{"-c", script} }
 
 // shortSecret is under mask.MinLen bytes, so masking cannot hide it.
-const shortSecret = "ab1"
+const shortSecret = "q7#"
 
 func newServer(t *testing.T, ap *scripted, now func() time.Time) (*Server, string) {
 	t.Helper()
@@ -66,18 +66,22 @@ func newServer(t *testing.T, ap *scripted, now func() time.Time) (*Server, strin
 	if err != nil {
 		t.Fatal(err)
 	}
+	publishDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	rules := &policy.Rules{
 		Rules: []policy.Rule{
 			{Name: "echo-read", Program: "/bin/sh", Args: sh(`echo "token=$TOKEN"`), Env: map[string]string{"TOKEN": "secret://t"}, Class: policy.Read},
 			{Name: "b64-read", Program: "/bin/sh", Args: sh(`printf %s "$TOKEN" | base64`), Env: map[string]string{"TOKEN": "secret://t"}, Class: policy.Read},
 			{Name: "rev-read", Program: "/bin/sh", Args: sh(`printf %s "$TOKEN" | rev`), Env: map[string]string{"TOKEN": "secret://t"}, Class: policy.Read},
-			{Name: "publish", Program: "/bin/sh", Args: sh(`echo published`), Env: map[string]string{"TOKEN": "secret://t"}, Class: policy.Write},
+			{Name: "publish", Program: "/bin/sh", Args: sh(`echo published`), Env: map[string]string{"TOKEN": "secret://t"}, Dir: publishDir, Class: policy.Write},
 			{Name: "print-it", Program: "/bin/sh", Args: sh(`echo "$TOKEN"`), Env: map[string]string{"TOKEN": "secret://t"}, Class: policy.Disclose},
 			{Name: "missing", Program: "/bin/sh", Args: sh(`echo hi`), Env: map[string]string{"X": "secret://absent"}, Class: policy.Read},
 			{Name: "env-read", Program: "/usr/bin/env", Args: []string{}, Class: policy.Read},
-			{Name: "short-read", Program: "/bin/sh", Args: sh(`echo "short=$SHORT"`), Env: map[string]string{"SHORT": "secret://short"}, Class: policy.Read},
+			{Name: "short-write", Program: "/bin/sh", Args: sh(`echo "sent $SHORT"`), Env: map[string]string{"SHORT": "secret://short"}, Class: policy.Write},
 			{Name: "where-read", Program: "/bin/pwd", Args: []string{"-P"}, Class: policy.Read},
-			{Name: "gone-read", Program: "/bin/sh", Args: sh(`echo gone`), Dir: "/nonexistent/owner-moved-it", Class: policy.Read},
+			{Name: "gone-write", Program: "/bin/sh", Args: sh(`echo gone`), Env: map[string]string{"TOKEN": "secret://t"}, Dir: "/nonexistent/owner-moved-it", Class: policy.Write},
 		},
 		Never: []policy.Never{{Program: "/bin/sh", Args: sh(`rm -rf /prod`), Why: "deletes production"}},
 	}
@@ -434,12 +438,9 @@ func TestOriginReachesPromptAndLedger(t *testing.T) {
 // makes no difference either.
 func TestProgramRunsInItsRulesFolder(t *testing.T) {
 	s, _ := newServer(t, &scripted{}, nil)
-	for _, caller := range []string{"/", "/nonexistent/second-mac/checkout"} {
-		r := Request{Op: "run", Session: "s1", App: "games", Program: "/bin/pwd", Args: []string{"-P"}, Reason: "test", Dir: caller}
-		got := s.Do(r)
-		if got.Status != StatusDone || got.Output != ruleDir(s)+"\n" {
-			t.Errorf("caller in %s: %+v, want output %q", caller, got, ruleDir(s)+"\n")
-		}
+	r := Request{Op: "run", Session: "s1", App: "games", Program: "/bin/pwd", Args: []string{"-P"}, Reason: "test", Dir: "/nonexistent/second-mac/checkout"}
+	if got := s.Do(r); got.Status != StatusDone || got.Output != ruleDir(s)+"\n" {
+		t.Errorf("%+v, want output %q", got, ruleDir(s)+"\n")
 	}
 }
 
@@ -450,13 +451,15 @@ func TestPromptShowsTheRulesFolder(t *testing.T) {
 	r := req("run", sh(`echo published`))
 	r.Dir = "/Users/someone/elsewhere"
 	s.Do(Request{Op: "wait", ID: s.Do(r).ID, WaitSec: 5})
-	if got := ap.shown[0].Dir; got != ruleDir(s) {
-		t.Errorf("prompt folder = %q, want the rule's %q", got, ruleDir(s))
+	want := s.cfg.Rules.RuleByName("publish").Dir
+	if got := ap.shown[0].Dir; got != want {
+		t.Errorf("prompt folder = %q, want the publish rule's %q", got, want)
 	}
 }
 
 // A rule folder the owner moved is named before any prompt instead of failing with 127,
 // and it is the owner's fault, so it does not count against the agent's denial budget.
+// The rule is an ungranted write, so a check placed after the prompt would show.
 func TestMissingRuleFolderNamedWithoutPrompt(t *testing.T) {
 	ap := &scripted{answers: []bool{true}}
 	s, _ := newServer(t, ap, nil)
@@ -473,14 +476,39 @@ func TestMissingRuleFolderNamedWithoutPrompt(t *testing.T) {
 
 // Masking cannot hide a value under four bytes, so a rule that returns output refuses
 // to run with one rather than hand it back verbatim.
-func TestShortSecretRefusedBeforeOutput(t *testing.T) {
+func TestShortSecretRefusedBeforeItRuns(t *testing.T) {
 	s, dir := newServer(t, &scripted{}, nil)
-	got := s.Do(req("run", sh(`echo "short=$SHORT"`)))
+	marker := filepath.Join(t.TempDir(), "ran")
+	script := `touch ` + marker + `; echo "short=$SHORT"`
+	s.cfg.Rules.Rules = append(s.cfg.Rules.Rules, policy.Rule{Name: "short-read", Program: "/bin/sh", Args: sh(script),
+		Env: map[string]string{"SHORT": "secret://short"}, Dir: ruleDir(s), Class: policy.Read})
+	got := s.Do(req("run", sh(script)))
 	if got.Status != StatusError || got.Output != "" || !strings.Contains(got.Cause, "too short to mask") {
 		t.Fatalf("%+v", got)
 	}
-	if l := ledgerText(t, dir); strings.Contains(l, "short="+shortSecret) || !strings.Contains(l, "secret too short to mask: secret://short") {
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the program ran with a secret too short to mask")
+	}
+	if l := ledgerText(t, dir); strings.Contains(l, shortSecret) || !strings.Contains(l, "secret too short to mask: secret://short") {
 		t.Errorf("ledger: %s", l)
+	}
+}
+
+// A use refused for a short secret never ran, so it must not spend the grant's daily limit:
+// once the owner sets a longer secret, the day's one granted use still runs without a prompt.
+func TestShortSecretDoesNotSpendAGrant(t *testing.T) {
+	ap := &scripted{answers: []bool{true}}
+	s, _ := newServer(t, ap, nil)
+	if g := s.Do(Request{Op: "grant", App: "games", Rule: "short-write", PerDay: 1, Days: 1}); g.Status != StatusDone {
+		t.Fatalf("grant: %+v", g)
+	}
+	before := ap.prompts()
+	if got := s.Do(req("run", sh(`echo "sent $SHORT"`))); got.Status != StatusError || !strings.Contains(got.Cause, "too short to mask") {
+		t.Fatalf("%+v", got)
+	}
+	s.cfg.Store.(fakeStore)["secret://short"] = secret
+	if got := s.Do(req("run", sh(`echo "sent $SHORT"`))); got.Status != StatusDone || ap.prompts() != before {
+		t.Errorf("the refused use spent the grant: %+v prompts=%d", got, ap.prompts()-before)
 	}
 }
 

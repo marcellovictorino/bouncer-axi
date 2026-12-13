@@ -354,12 +354,17 @@ func (s *Server) proceed(req Request, act *action, base ledger.Entry) Response {
 		if g := s.usableGrant(req.App, act.name); g != nil {
 			e := base
 			e.Decision, e.Via = "allowed", "grant:"+g.ID
+			values, fail := s.resolve(req, act, e)
+			if fail != nil {
+				s.useMu.Unlock()
+				return *fail
+			}
 			if err := s.led.Append(s.entry(req, e)); err != nil {
 				s.useMu.Unlock()
 				return ledgerFailed()
 			}
 			s.useMu.Unlock()
-			return s.execute(req, act, e)
+			return s.execute(req, act, e, values)
 		}
 		s.useMu.Unlock()
 	}
@@ -445,12 +450,40 @@ func (s *Server) wait(req Request) Response {
 	}
 }
 
-// release writes the ledger line first; a failed write means nothing is released.
+// release writes the allowed line before anything runs; a failed write means nothing is released.
 func (s *Server) release(req Request, act *action, e ledger.Entry) Response {
+	values, fail := s.resolve(req, act, e)
+	if fail != nil {
+		return *fail
+	}
 	if err := s.led.Append(s.entry(req, e)); err != nil {
 		return ledgerFailed()
 	}
-	return s.execute(req, act, e)
+	return s.execute(req, act, e, values)
+}
+
+// resolve reads the action's secrets before its allowed line is written, so a use that
+// cannot run is never recorded as one and never spends a grant's daily limit.
+func (s *Server) resolve(req Request, act *action, e ledger.Entry) (map[string]string, *Response) {
+	values := map[string]string{}
+	for _, ref := range act.refs {
+		v, err := s.cfg.Store.Resolve(context.Background(), ref)
+		if err != nil {
+			_ = s.led.Append(s.entry(req, ledger.Entry{Decision: "result", Program: e.Program, Rule: act.name, Result: "secret unavailable: " + ref}))
+			return nil, &Response{Status: StatusError, Exit: 1, Cause: "missing secret " + ref, Next: "the owner adds it to the secrets mapping"}
+		}
+		// Output goes back only once it is masked, and a value this short cannot be. The
+		// owner set the secret, so the refusal does not count against the agent's budget.
+		if act.class.ReturnsOutput() && !mask.Maskable(v) {
+			x := e
+			x.Decision, x.Via, x.Cause = "refused", "", "secret too short to mask: "+ref
+			_ = s.led.Append(s.entry(req, x))
+			return nil, &Response{Status: StatusError, Exit: 1, Cause: fmt.Sprintf("secret %s is shorter than %d bytes, too short to mask; nothing run", ref, mask.MinLen),
+				Next: "the owner uses a longer secret, or makes the rule disclose so only the exit status returns"}
+		}
+		values[ref] = v
+	}
+	return values, nil
 }
 
 func ledgerFailed() Response {
@@ -458,24 +491,11 @@ func ledgerFailed() Response {
 }
 
 // execute runs an action whose allowed line is already in the ledger.
-func (s *Server) execute(req Request, act *action, e ledger.Entry) Response {
+func (s *Server) execute(req Request, act *action, e ledger.Entry, values map[string]string) Response {
 	s.recordAllowed(req)
-	values := map[string]string{}
 	var all []string
 	for _, ref := range act.refs {
-		v, err := s.cfg.Store.Resolve(context.Background(), ref)
-		if err != nil {
-			_ = s.led.Append(s.entry(req, ledger.Entry{Decision: "result", Program: e.Program, Rule: act.name, Result: "secret unavailable: " + ref}))
-			return Response{Status: StatusError, Exit: 1, Cause: "missing secret " + ref, Next: "the owner adds it to the secrets mapping"}
-		}
-		// Output goes back only once it is masked, and a value this short cannot be.
-		if act.class.ReturnsOutput() && !mask.Maskable(v) {
-			_ = s.led.Append(s.entry(req, ledger.Entry{Decision: "result", Program: e.Program, Rule: act.name, Result: "secret too short to mask: " + ref}))
-			return Response{Status: StatusError, Exit: 1, Cause: fmt.Sprintf("secret %s is shorter than %d bytes, too short to mask; nothing run", ref, mask.MinLen),
-				Next: "the owner uses a longer secret, or makes the rule disclose so only the exit status returns"}
-		}
-		values[ref] = v
-		all = append(all, v)
+		all = append(all, values[ref])
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), s.cfg.RunTimeout)
 	defer cancel()
