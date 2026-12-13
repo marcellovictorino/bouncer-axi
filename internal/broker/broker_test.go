@@ -479,10 +479,10 @@ func TestMissingRuleFolderNamedWithoutPrompt(t *testing.T) {
 func TestShortSecretRefusedBeforeItRuns(t *testing.T) {
 	s, dir := newServer(t, &scripted{}, nil)
 	marker := filepath.Join(t.TempDir(), "ran")
-	script := `touch ` + marker + `; echo "short=$SHORT"`
-	s.cfg.Rules.Rules = append(s.cfg.Rules.Rules, policy.Rule{Name: "short-read", Program: "/bin/sh", Args: sh(script),
+	args := []string{"-c", `touch "$1"; echo "short=$SHORT"`, "sh", marker}
+	s.cfg.Rules.Rules = append(s.cfg.Rules.Rules, policy.Rule{Name: "short-read", Program: "/bin/sh", Args: args,
 		Env: map[string]string{"SHORT": "secret://short"}, Dir: ruleDir(s), Class: policy.Read})
-	got := s.Do(req("run", sh(script)))
+	got := s.Do(req("run", args))
 	if got.Status != StatusError || got.Output != "" || !strings.Contains(got.Cause, "too short to mask") {
 		t.Fatalf("%+v", got)
 	}
