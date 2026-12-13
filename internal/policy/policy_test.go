@@ -58,7 +58,6 @@ func TestDuplicateNamesRefused(t *testing.T) {
 // or a config file the program reads from its folder cannot be pointed elsewhere.
 func TestRuleMustNameAnAbsoluteFolder(t *testing.T) {
 	cases := map[string]string{
-		"no dir":       `{"rules":[{"name":"a","program":"/bin/cat","args":["notes.txt"],"class":"read"}]}`,
 		"relative dir": `{"rules":[{"name":"a","program":"/bin/cat","args":["notes.txt"],"dir":"notes","class":"read"}]}`,
 	}
 	for name, js := range cases {

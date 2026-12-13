@@ -7,7 +7,7 @@ mkdir -p "$d/bin" "$d/home" "$d/work"
 # The stand-in op is called as: op read --no-newline <uri>.
 cat > "$d/bin/op" <<'O'
 #!/bin/sh
-case "$3" in *short*) printf "%s" "ab1" ;; *) printf "%s" "s3cr3t-value-123" ;; esac
+case "$3" in *short*) printf "%s" "q7#" ;; *) printf "%s" "s3cr3t-value-123" ;; esac
 O
 chmod +x "$d/bin/op"
 work=$(cd "$d/work" && pwd -P)
@@ -63,7 +63,7 @@ export BOUNCER_SESSION=e2e-hardening
 echo "--- a secret too short to mask is refused, not returned"
 "$b" run --reason e2e -- /bin/sh -c 'echo short=$SHORT' | tee "$d/h1" || true
 grep -q "too short to mask" "$d/h1"
-if grep -q "ab1" "$d/h1"; then echo "FAIL: output carries the short secret"; exit 1; fi
+if grep -q "q7#" "$d/h1"; then echo "FAIL: output carries the short secret"; exit 1; fi
 echo "--- the program runs in its rule's folder, not the caller's"
 (cd / && "$b" run --reason e2e -- /bin/pwd -P) | tee "$d/h2"
 grep -Fqx "  $work" "$d/h2" || { echo "FAIL: did not run in $work"; exit 1; }
@@ -75,8 +75,10 @@ kill -9 $pid; wait $pid 2>/dev/null || true
 [ -S "$d/home/run/broker.sock" ]
 PATH="$d/bin:$PATH" "$b" serve > "$d/serve2.out" &
 pid=$!
-i=0; until "$b" status > /dev/null 2>&1 || [ $i -ge 50 ]; do sleep 0.1; i=$((i+1)); done
-"$b" status | head -3
+i=0; until "$b" status > "$d/h5" 2>&1; do
+  i=$((i+1)); [ $i -lt 50 ] || { cat "$d/h5"; echo "FAIL: the new broker never answered"; exit 1; }; sleep 0.1
+done
+cat "$d/h5"
 echo "--- a rule that names no folder stops serve"
 mkdir -p "$d/home2"; echo '{}' > "$d/home2/secrets.json"
 echo '{"rules":[{"name":"cat-notes","program":"/bin/cat","args":["notes.txt"],"class":"read"}]}' > "$d/home2/rules.json"
