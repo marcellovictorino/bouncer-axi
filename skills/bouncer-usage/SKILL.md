@@ -10,7 +10,7 @@ You never hold secrets. Ask the broker to run the command, or to call the API, a
 ## Commands
 
 ```
-  run --reason <why> [--dir <dir>] -- <program> [args...]   ask to run a program that needs a secret
+  run --reason <why> -- <program> [args...]                 ask to run a program that needs a secret
   api --reason <why> --method <M> --path </p> [--body <json>]   call an API through the broker, which adds the key
   wait <id> [--seconds <n>]                                 wait for an approval to be decided
   status                                                    grants, rules and whether this session is locked

@@ -6,7 +6,7 @@ Status: early. The broker core works (slice B1): rules, classes, standing grants
 
 ## How it works
 
-The owner runs `bouncer-axi serve` in their login session (so the approval dialog can appear). An agent never sees a value:
+The owner runs `bouncer-axi serve` in their login session (so the approval dialog can appear). One broker serves each `$BOUNCER_HOME`: a second `serve` on the same folder exits with an error while the first runs. An agent never sees a value:
 
 ```
 bouncer-axi run --reason "publish the alpha build" -- /usr/bin/env some-tool arg
@@ -14,15 +14,15 @@ bouncer-axi api --reason "create a draft" --method POST --path /v1/drafts --body
 bouncer-axi wait <id>        # when the answer was pending
 ```
 
-A rule or route names the exact program and arguments (or API method and path), the secrets it needs by store-neutral reference such as `secret://agents/github-publish`, and a class: `read` and `write` return masked output; `disclose` and `irreversible` return exit status only. A request outside every rule is refused and counts against the session's denial budget (3 in a row or 20 in total lock it until the owner unlocks it).
+A rule or route names the exact program and arguments (or API method and path), the secrets it needs by store-neutral reference such as `secret://agents/github-publish`, and a class. A rule also names the absolute folder its program runs in (`dir`); the caller's working folder never changes where it runs, so a relative path or a config file read from that folder means the same thing on every call. Classes: `read` and `write` return masked output; `disclose` and `irreversible` return exit status only. A request outside every rule is refused and counts against the session's denial budget (3 in a row or 20 in total lock it until the owner unlocks it).
 
-Files live in `$BOUNCER_HOME` (default `~/.config/bouncer-axi`): `rules.json`, `secrets.json` (reference to `op://` item), `grants.json`, `ledger.jsonl`, `run/broker.sock`.
+Files live in `$BOUNCER_HOME` (default `~/.config/bouncer-axi`): `rules.json`, `secrets.json` (reference to `op://` item), `grants.json`, `ledger.jsonl`, `run/broker.sock`, `run/broker.lock`.
 
 ## Known limits
 
 - The session, app and task names come from the launcher's environment and are not verified yet; a program running as the same user can claim any of them. Verified launcher identity and a separate macOS user for agents are not built.
 - The never-list is edited in `rules.json` by hand; editing it does not yet ask for Touch ID.
-- Masking is best effort (plain, base64, hex, URL-encoded and reversed forms); the disclose and irreversible classes return exit status only for that reason.
+- Masking is best effort (plain, base64, hex, URL-encoded and reversed forms); the disclose and irreversible classes return exit status only for that reason. A secret shorter than 4 bytes cannot be masked, so a read or write rule that uses one is refused before it runs.
 
 ## Checks
 
@@ -42,7 +42,7 @@ BOUNCER_SOCKET=<second-home>/.bouncer.sock bouncer-axi run --reason "why" -- <pr
 
 The first path after `-R` is created on the second computer (write out that computer's home folder yourself, since your shell would expand `~` to this one), so choose one in that user's own home folder, not a shared folder such as `/tmp` where another account could take the name first. The second is the broker's socket. OpenSSH leaves the socket file behind when the session ends, so set `StreamLocalBindUnlink yes` in the second computer's `sshd_config`, or the next forward to the same path fails. Stream-local forwarding must also be allowed there (the default).
 
-**Programs run on the broker computer, not on the second one.** A `run` from the second computer executes here, in the folder path the command reports; if that folder does not exist here, the request is refused by name. The approval dialog says "Requested from" for the second computer and "Runs here in" for the folder. The `api` command suits remote use best, since it needs no folder. The ledger records the asking computer (`origin`) and its `SSH_CONNECTION` (`ssh_conn`). Both are reported by the command itself, so treat them as labels, not proof. `scripts/e2e-ssh.sh` shows the whole path against a throwaway sshd.
+**Programs run on the broker computer, not on the second one.** A `run` from the second computer executes here, in the folder its rule names. The approval dialog says "Requested from" for the second computer and "Runs here in" for the rule's folder. The `api` command suits remote use best, since it needs no folder. The ledger records the asking computer (`origin`) and its `SSH_CONNECTION` (`ssh_conn`). Both are reported by the command itself, so treat them as labels, not proof. `scripts/e2e-ssh.sh` shows the whole path against a throwaway sshd.
 
 ## Skills and hooks for agents
 

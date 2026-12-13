@@ -28,7 +28,7 @@ func TestRuleAndNeverProgramsAreResolvedLikeRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := Load(writeRules(t, `{"rules":[{"name":"a","program":"`+link+`","args":["-c","x"],"class":"read"}],
+	r, err := Load(writeRules(t, `{"rules":[{"name":"a","program":"`+link+`","args":["-c","x"],"dir":"/","class":"read"}],
 		"never":[{"program":"`+link+`","args":["-c","rm"],"why":"no"}]}`))
 	if err != nil {
 		t.Fatal(err)
@@ -44,12 +44,44 @@ func TestRuleAndNeverProgramsAreResolvedLikeRequests(t *testing.T) {
 // A grant is found by name, so two rules or routes sharing one would share its approval.
 func TestDuplicateNamesRefused(t *testing.T) {
 	cases := map[string]string{
-		"two rules":      `{"rules":[{"name":"a","program":"/bin/sh","class":"read"},{"name":"a","program":"/bin/sh","class":"write"}]}`,
-		"rule and route": `{"rules":[{"name":"a","program":"/bin/sh","class":"read"}],"routes":[{"name":"a","base":"https://x.example","method":"GET","path":"/v1","header":"H","secret":"secret://s","class":"read"}]}`,
+		"two rules":      `{"rules":[{"name":"a","program":"/bin/sh","dir":"/","class":"read"},{"name":"a","program":"/bin/sh","dir":"/","class":"write"}]}`,
+		"rule and route": `{"rules":[{"name":"a","program":"/bin/sh","dir":"/","class":"read"}],"routes":[{"name":"a","base":"https://x.example","method":"GET","path":"/v1","header":"H","secret":"secret://s","class":"read"}]}`,
 	}
 	for name, js := range cases {
 		if _, err := Load(writeRules(t, js)); err == nil || !strings.Contains(err.Error(), "used twice") {
 			t.Errorf("%s: err=%v", name, err)
 		}
+	}
+}
+
+// The rule, not the caller, names the working folder, so a relative path in its arguments
+// or a config file the program reads from its folder cannot be pointed elsewhere.
+func TestRuleMustNameAnAbsoluteFolder(t *testing.T) {
+	cases := map[string]string{
+		"relative dir": `{"rules":[{"name":"a","program":"/bin/cat","args":["notes.txt"],"dir":"notes","class":"read"}]}`,
+	}
+	for name, js := range cases {
+		if _, err := Load(writeRules(t, js)); err == nil || !strings.Contains(err.Error(), `rule "a": dir must be`) {
+			t.Errorf("%s: err=%v", name, err)
+		}
+	}
+}
+
+// A folder written through a link is resolved at load, so the dialog names the real folder.
+func TestRuleFolderIsResolved(t *testing.T) {
+	real, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "work-link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Load(writeRules(t, `{"rules":[{"name":"a","program":"/bin/cat","args":["notes.txt"],"dir":"`+link+`","class":"read"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Rules[0].Dir; got != real {
+		t.Errorf("dir = %q, want %q", got, real)
 	}
 }

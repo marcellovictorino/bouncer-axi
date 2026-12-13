@@ -18,7 +18,7 @@ type Request struct {
 	Task    string   `json:"task,omitempty"`
 	Program string   `json:"program,omitempty"`
 	Args    []string `json:"args,omitempty"`
-	Dir     string   `json:"dir,omitempty"`
+	Dir     string   `json:"dir,omitempty"` // the caller's working folder, for the ledger only; a program runs in its rule's folder
 	Reason  string   `json:"reason,omitempty"`
 	Method  string   `json:"method,omitempty"`
 	Path    string   `json:"path,omitempty"`

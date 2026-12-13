@@ -15,9 +15,18 @@ import (
 
 const Replacement = "[masked]"
 
-// Variants lists the plain value and common encodings of it.
+// MinLen is the shortest value masking can hide. A shorter one would match ordinary
+// text all over the output, so Variants skips it and the broker refuses to return
+// output from a rule that uses one.
+const MinLen = 4
+
+// Maskable reports whether Apply can hide v.
+func Maskable(v string) bool { return len(v) >= MinLen }
+
+// Variants lists the plain value and common encodings of it; none for a value
+// too short to mask.
 func Variants(v string) []string {
-	if len(v) < 4 {
+	if !Maskable(v) {
 		return nil
 	}
 	b := []byte(v)

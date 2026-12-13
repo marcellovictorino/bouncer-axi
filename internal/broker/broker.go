@@ -36,7 +36,7 @@ type Prompt struct {
 	Task    string
 	Program string
 	Args    []string
-	Dir     string
+	Dir     string // the rule's folder the program runs in
 	Secrets []string
 	Class   string
 	Detail  string
@@ -108,6 +108,7 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	led.Now = cfg.Now
 	key, err := loadKey(filepath.Join(cfg.Dir, "fingerprint.key"))
 	if err != nil {
 		return nil, err
@@ -258,6 +259,7 @@ type action struct {
 	refs  []string
 	exec  func(ctx context.Context, values map[string]string) (output string, code int)
 	label string // program or route, for the ledger
+	dir   string // where a program runs, shown to the owner; empty for an API route
 }
 
 // precheck covers what every request needs before it is matched to an action.
@@ -298,21 +300,21 @@ func (s *Server) run(req Request) Response {
 	if rule == nil {
 		return s.refusal(req, ledger.Entry{Program: prog}, "outside any rule", "ask the owner to add a rule for this exact command")
 	}
-	// A request from a second computer carries that computer's folder, but the program runs
-	// here; name a missing folder instead of letting the program fail with exit 127.
-	if req.Dir != "" {
-		if fi, err := os.Stat(req.Dir); err != nil || !fi.IsDir() {
-			return s.refusal(req, ledger.Entry{Program: prog, Rule: rule.Name}, "working folder "+strconv.Quote(req.Dir)+" does not exist on the broker computer", "run from a folder that exists on the broker computer, or use the api command")
-		}
+	// The rule's folder, never the caller's, is where the program runs. A missing one is the
+	// owner's to fix, so it is named before any prompt instead of failing with exit 127,
+	// and it does not count against the agent's denial budget.
+	if fi, err := os.Stat(rule.Dir); rule.Dir == "" || err != nil || !fi.IsDir() {
+		return Response{Status: StatusError, Exit: 1, Cause: "rule " + rule.Name + ": folder " + strconv.Quote(rule.Dir) + " does not exist on the broker computer",
+			Next: "the owner fixes the rule's dir in rules.json"}
 	}
-	act := &action{name: rule.Name, class: rule.Class, refs: secretRefs(rule), label: prog}
+	act := &action{name: rule.Name, class: rule.Class, refs: secretRefs(rule), label: prog, dir: rule.Dir}
 	act.exec = func(ctx context.Context, values map[string]string) (string, int) {
 		env := baseEnv()
 		for name, ref := range rule.Env {
 			env = append(env, name+"="+values[ref])
 		}
 		cmd := exec.CommandContext(ctx, prog, req.Args...)
-		cmd.Dir = req.Dir
+		cmd.Dir = rule.Dir
 		cmd.Env = env
 		out, runErr := cmd.CombinedOutput()
 		return string(out), exitCode(runErr)
@@ -345,19 +347,25 @@ func (s *Server) proceed(req Request, act *action, base ledger.Entry) Response {
 		e.Decision, e.Via = "allowed", "free"
 		return s.release(req, act, e)
 	}
-	if act.class == policy.Write || act.class == policy.Irreversible {
-		// The daily limit is read from the ledger, so checking it and appending the
-		// allowed line must be one step or two concurrent calls could share one use.
+	if (act.class == policy.Write || act.class == policy.Irreversible) && s.usableGrant(req.App, act.name) != nil {
+		// The secrets are read before the grant is checked again, so a grant revoked or
+		// expired during a slow store read is not used. The daily limit is read from the
+		// ledger, so that check and the allowed line must be one step or two concurrent
+		// calls could share one use.
+		e := base
+		values, fail := s.resolve(req, act, e)
+		if fail != nil {
+			return *fail
+		}
 		s.useMu.Lock()
 		if g := s.usableGrant(req.App, act.name); g != nil {
-			e := base
 			e.Decision, e.Via = "allowed", "grant:"+g.ID
 			if err := s.led.Append(s.entry(req, e)); err != nil {
 				s.useMu.Unlock()
 				return ledgerFailed()
 			}
 			s.useMu.Unlock()
-			return s.execute(req, act, e)
+			return s.execute(req, act, e, values)
 		}
 		s.useMu.Unlock()
 	}
@@ -396,7 +404,7 @@ func (s *Server) pending(req Request, act *action, base ledger.Entry) Response {
 		ctx, cancel := context.WithTimeout(context.Background(), s.cfg.ApprovalTimeout)
 		defer cancel()
 		method, ok, err := s.cfg.Approver.Approve(ctx, Prompt{
-			Kind: "use", App: req.App, Task: req.Task, Program: act.label, Args: promptArgs(req), Dir: req.Dir,
+			Kind: "use", App: req.App, Task: req.Task, Program: act.label, Args: promptArgs(req), Dir: act.dir,
 			Secrets: base.Secrets, Class: base.Class, Origin: req.Origin,
 		})
 		switch {
@@ -443,12 +451,40 @@ func (s *Server) wait(req Request) Response {
 	}
 }
 
-// release writes the ledger line first; a failed write means nothing is released.
+// release writes the allowed line before anything runs; a failed write means nothing is released.
 func (s *Server) release(req Request, act *action, e ledger.Entry) Response {
+	values, fail := s.resolve(req, act, e)
+	if fail != nil {
+		return *fail
+	}
 	if err := s.led.Append(s.entry(req, e)); err != nil {
 		return ledgerFailed()
 	}
-	return s.execute(req, act, e)
+	return s.execute(req, act, e, values)
+}
+
+// resolve reads the action's secrets before its allowed line is written, so a use that
+// cannot run is never recorded as one and never spends a grant's daily limit.
+func (s *Server) resolve(req Request, act *action, e ledger.Entry) (map[string]string, *Response) {
+	values := map[string]string{}
+	for _, ref := range act.refs {
+		v, err := s.cfg.Store.Resolve(context.Background(), ref)
+		if err != nil {
+			_ = s.led.Append(s.entry(req, ledger.Entry{Decision: "result", Program: e.Program, Rule: act.name, Result: "secret unavailable: " + ref}))
+			return nil, &Response{Status: StatusError, Exit: 1, Cause: "missing secret " + ref, Next: "the owner adds it to the secrets mapping"}
+		}
+		// Output goes back only once it is masked, and a value this short cannot be. The
+		// owner set the secret, so the refusal does not count against the agent's budget.
+		if act.class.ReturnsOutput() && !mask.Maskable(v) {
+			x := e
+			x.Decision, x.Via, x.Cause = "refused", "", "secret too short to mask: "+ref
+			_ = s.led.Append(s.entry(req, x))
+			return nil, &Response{Status: StatusError, Exit: 1, Cause: fmt.Sprintf("secret %s is shorter than %d bytes, too short to mask; nothing run", ref, mask.MinLen),
+				Next: "the owner uses a longer secret, or makes the rule disclose so only the exit status returns"}
+		}
+		values[ref] = v
+	}
+	return values, nil
 }
 
 func ledgerFailed() Response {
@@ -456,18 +492,11 @@ func ledgerFailed() Response {
 }
 
 // execute runs an action whose allowed line is already in the ledger.
-func (s *Server) execute(req Request, act *action, e ledger.Entry) Response {
+func (s *Server) execute(req Request, act *action, e ledger.Entry, values map[string]string) Response {
 	s.recordAllowed(req)
-	values := map[string]string{}
 	var all []string
 	for _, ref := range act.refs {
-		v, err := s.cfg.Store.Resolve(context.Background(), ref)
-		if err != nil {
-			_ = s.led.Append(s.entry(req, ledger.Entry{Decision: "result", Program: e.Program, Rule: act.name, Result: "secret unavailable: " + ref}))
-			return Response{Status: StatusError, Exit: 1, Cause: "missing secret " + ref, Next: "the owner adds it to the secrets mapping"}
-		}
-		values[ref] = v
-		all = append(all, v)
+		all = append(all, values[ref])
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), s.cfg.RunTimeout)
 	defer cancel()

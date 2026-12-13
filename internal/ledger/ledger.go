@@ -23,7 +23,7 @@ type Entry struct {
 	Session     string   `json:"session"`
 	App         string   `json:"app"`
 	Task        string   `json:"task,omitempty"`
-	Dir         string   `json:"dir,omitempty"`
+	Dir         string   `json:"dir,omitempty"` // the folder the caller asked from, as it reports it; a program runs in its rule's folder
 	Program     string   `json:"program,omitempty"`
 	Args        []string `json:"args,omitempty"`
 	Secrets     []string `json:"secrets,omitempty"`
@@ -52,6 +52,9 @@ type Ledger struct {
 	mu   sync.Mutex
 	path string
 	seq  int64
+	// Now stamps each line; nil means time.Now. The broker sets its own clock here, since
+	// a grant's daily limit counts lines by these stamps against that clock's day.
+	Now func() time.Time
 }
 
 // Open creates the file with owner-only permissions if missing.
@@ -73,6 +76,9 @@ func (l *Ledger) Append(e Entry) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
+	if l.Now != nil {
+		now = l.Now()
+	}
 	e.Time = now.Format(time.RFC3339)
 	e.TimeUTC = now.UTC().Format(time.RFC3339)
 	e.Seq = l.seq + 1

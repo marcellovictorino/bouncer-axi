@@ -16,7 +16,7 @@ import (
 const home = `bouncer-axi: gives agents secrets without showing them
 version: %s
 commands:
-  run --reason <why> [--dir <dir>] -- <program> [args...]   ask to run a program that needs a secret
+  run --reason <why> -- <program> [args...]                 ask to run a program that needs a secret
   api --reason <why> --method <M> --path </p> [--body <json>]   call an API through the broker, which adds the key
   wait <id> [--seconds <n>]                                 wait for an approval to be decided
   status                                                    grants, rules and whether this session is locked
@@ -52,7 +52,7 @@ type spec struct {
 }
 
 var commands = map[string]spec{
-	"run":    {flags: map[string]bool{"--reason": true, "--dir": true}},
+	"run":    {flags: map[string]bool{"--reason": true}},
 	"api":    {flags: map[string]bool{"--reason": true, "--method": true, "--path": true, "--body": true}},
 	"wait":   {flags: map[string]bool{"--seconds": true}, minPos: 1},
 	"status": {flags: map[string]bool{}},
@@ -137,10 +137,8 @@ func dispatch(args []string, out io.Writer, getenv func(string) string, e env) i
 		if len(rest) == 0 {
 			return usage(out, "missing program after --", "run --reason <why> -- <program> [args...]")
 		}
-		req.Reason, req.Dir, req.Program, req.Args = flags["--reason"], flags["--dir"], rest[0], rest[1:]
-		if req.Dir == "" {
-			req.Dir, _ = os.Getwd()
-		}
+		req.Reason, req.Program, req.Args = flags["--reason"], rest[0], rest[1:]
+		req.Dir, _ = os.Getwd()
 	case "api":
 		req.Reason, req.Method, req.Path, req.Body = flags["--reason"], strings.ToUpper(flags["--method"]), flags["--path"], flags["--body"]
 		if req.Reason == "" || req.Method == "" || req.Path == "" {
