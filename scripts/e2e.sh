@@ -58,6 +58,17 @@ if grep -q "ab1" "$d/h1"; then echo "FAIL: output carries the short secret"; exi
 echo "--- the program runs in its rule's folder, not the caller's"
 (cd / && "$b" run --reason e2e -- /bin/pwd -P) | tee "$d/h2"
 grep -Fqx "  $work" "$d/h2" || { echo "FAIL: did not run in $work"; exit 1; }
+echo "--- a second serve on the same home is refused and the first keeps serving"
+if PATH="$d/bin:$PATH" "$b" serve > "$d/h3" 2>&1; then echo "FAIL: second serve started"; exit 1; fi
+cat "$d/h3"; grep -q "already serving" "$d/h3"
+"$b" status > /dev/null
+echo "--- a broker killed without cleanup leaves a stale socket; a new serve takes over"
+kill -9 $pid; wait $pid 2>/dev/null || true
+[ -S "$d/home/run/broker.sock" ]
+PATH="$d/bin:$PATH" "$b" serve > "$d/serve2.out" &
+pid=$!
+i=0; until "$b" status > /dev/null 2>&1 || [ $i -ge 50 ]; do sleep 0.1; i=$((i+1)); done
+"$b" status | head -3
 echo "--- a rule that names no folder stops serve"
 mkdir -p "$d/home2"; echo '{}' > "$d/home2/secrets.json"
 echo '{"rules":[{"name":"cat-notes","program":"/bin/cat","args":["notes.txt"],"class":"read"}]}' > "$d/home2/rules.json"

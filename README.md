@@ -6,7 +6,7 @@ Status: early. The broker core works (slice B1): rules, classes, standing grants
 
 ## How it works
 
-The owner runs `bouncer-axi serve` in their login session (so the approval dialog can appear). An agent never sees a value:
+The owner runs `bouncer-axi serve` in their login session (so the approval dialog can appear). One broker serves each `$BOUNCER_HOME`: a second `serve` on the same folder exits with an error while the first runs. An agent never sees a value:
 
 ```
 bouncer-axi run --reason "publish the alpha build" -- /usr/bin/env some-tool arg
@@ -16,7 +16,7 @@ bouncer-axi wait <id>        # when the answer was pending
 
 A rule or route names the exact program and arguments (or API method and path), the secrets it needs by store-neutral reference such as `secret://agents/github-publish`, and a class. A rule also names the absolute folder its program runs in (`dir`); the caller's working folder never changes where it runs, so a relative path or a config file read from that folder means the same thing on every call. Classes: `read` and `write` return masked output; `disclose` and `irreversible` return exit status only. A request outside every rule is refused and counts against the session's denial budget (3 in a row or 20 in total lock it until the owner unlocks it).
 
-Files live in `$BOUNCER_HOME` (default `~/.config/bouncer-axi`): `rules.json`, `secrets.json` (reference to `op://` item), `grants.json`, `ledger.jsonl`, `run/broker.sock`.
+Files live in `$BOUNCER_HOME` (default `~/.config/bouncer-axi`): `rules.json`, `secrets.json` (reference to `op://` item), `grants.json`, `ledger.jsonl`, `run/broker.sock`, `run/broker.lock`.
 
 ## Known limits
 
