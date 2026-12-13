@@ -108,6 +108,7 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	led.Now = cfg.Now
 	key, err := loadKey(filepath.Join(cfg.Dir, "fingerprint.key"))
 	if err != nil {
 		return nil, err
