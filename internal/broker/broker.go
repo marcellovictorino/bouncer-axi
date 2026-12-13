@@ -347,18 +347,19 @@ func (s *Server) proceed(req Request, act *action, base ledger.Entry) Response {
 		e.Decision, e.Via = "allowed", "free"
 		return s.release(req, act, e)
 	}
-	if act.class == policy.Write || act.class == policy.Irreversible {
-		// The daily limit is read from the ledger, so checking it and appending the
-		// allowed line must be one step or two concurrent calls could share one use.
+	if (act.class == policy.Write || act.class == policy.Irreversible) && s.usableGrant(req.App, act.name) != nil {
+		// The secrets are read before the grant is checked again, so a grant revoked or
+		// expired during a slow store read is not used. The daily limit is read from the
+		// ledger, so that check and the allowed line must be one step or two concurrent
+		// calls could share one use.
+		e := base
+		values, fail := s.resolve(req, act, e)
+		if fail != nil {
+			return *fail
+		}
 		s.useMu.Lock()
 		if g := s.usableGrant(req.App, act.name); g != nil {
-			e := base
 			e.Decision, e.Via = "allowed", "grant:"+g.ID
-			values, fail := s.resolve(req, act, e)
-			if fail != nil {
-				s.useMu.Unlock()
-				return *fail
-			}
 			if err := s.led.Append(s.entry(req, e)); err != nil {
 				s.useMu.Unlock()
 				return ledgerFailed()

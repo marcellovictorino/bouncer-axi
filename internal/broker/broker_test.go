@@ -512,6 +512,34 @@ func TestShortSecretDoesNotSpendAGrant(t *testing.T) {
 	}
 }
 
+// hookStore runs a step inside every read, standing in for a slow password-store read.
+type hookStore struct {
+	fakeStore
+	during func()
+}
+
+func (h hookStore) Resolve(ctx context.Context, ref string) (string, error) {
+	h.during()
+	return h.fakeStore.Resolve(ctx, ref)
+}
+
+// A grant revoked while its secret is still being read must not be used: the call asks
+// the owner instead of running on the revoked grant.
+func TestGrantRevokedDuringSecretReadIsNotUsed(t *testing.T) {
+	ap := &scripted{answers: []bool{true}}
+	s, _ := newServer(t, ap, nil)
+	if g := s.Do(Request{Op: "grant", App: "games", Rule: "publish", PerDay: 5, Days: 1}); g.Status != StatusDone {
+		t.Fatalf("grant: %+v", g)
+	}
+	var once sync.Once
+	s.cfg.Store = hookStore{fakeStore: s.cfg.Store.(fakeStore), during: func() {
+		once.Do(func() { s.Do(Request{Op: "revoke", App: "games", Rule: "publish"}) })
+	}}
+	if got := s.Do(req("run", sh(`echo published`))); got.Status != StatusPending {
+		t.Errorf("ran on a grant revoked during the read: %+v", got)
+	}
+}
+
 // B2: the asking session's SSH connection is recorded beside the computer, as reported.
 func TestSSHConnectionReachesLedger(t *testing.T) {
 	s, dir := newServer(t, &scripted{answers: []bool{true}}, nil)

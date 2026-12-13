@@ -61,7 +61,8 @@ if grep -q s3cr3t "$d/home/ledger.jsonl"; then echo "FAIL: ledger carries the se
 grep -q '"decision":"allowed"' "$d/home/ledger.jsonl"
 export BOUNCER_SESSION=e2e-hardening
 echo "--- a secret too short to mask is refused, not returned"
-"$b" run --reason e2e -- /bin/sh -c 'echo short=$SHORT' | tee "$d/h1" || true
+rc=0; "$b" run --reason e2e -- /bin/sh -c 'echo short=$SHORT' > "$d/h1" || rc=$?
+cat "$d/h1"; [ $rc -eq 1 ] || { echo "FAIL: exit $rc, want 1"; exit 1; }
 grep -q "too short to mask" "$d/h1"
 if grep -q "q7#" "$d/h1"; then echo "FAIL: output carries the short secret"; exit 1; fi
 echo "--- the program runs in its rule's folder, not the caller's"
