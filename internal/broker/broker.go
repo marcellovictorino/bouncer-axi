@@ -36,7 +36,7 @@ type Prompt struct {
 	Task    string
 	Program string
 	Args    []string
-	Dir     string
+	Dir     string // the rule's folder the program runs in
 	Secrets []string
 	Class   string
 	Detail  string
@@ -259,6 +259,7 @@ type action struct {
 	refs  []string
 	exec  func(ctx context.Context, values map[string]string) (output string, code int)
 	label string // program or route, for the ledger
+	dir   string // where a program runs, shown to the owner; empty for an API route
 }
 
 // precheck covers what every request needs before it is matched to an action.
@@ -299,21 +300,21 @@ func (s *Server) run(req Request) Response {
 	if rule == nil {
 		return s.refusal(req, ledger.Entry{Program: prog}, "outside any rule", "ask the owner to add a rule for this exact command")
 	}
-	// A request from a second computer carries that computer's folder, but the program runs
-	// here; name a missing folder instead of letting the program fail with exit 127.
-	if req.Dir != "" {
-		if fi, err := os.Stat(req.Dir); err != nil || !fi.IsDir() {
-			return s.refusal(req, ledger.Entry{Program: prog, Rule: rule.Name}, "working folder "+strconv.Quote(req.Dir)+" does not exist on the broker computer", "run from a folder that exists on the broker computer, or use the api command")
-		}
+	// The rule's folder, never the caller's, is where the program runs. A missing one is the
+	// owner's to fix, so it is named before any prompt instead of failing with exit 127,
+	// and it does not count against the agent's denial budget.
+	if fi, err := os.Stat(rule.Dir); rule.Dir == "" || err != nil || !fi.IsDir() {
+		return Response{Status: StatusError, Exit: 1, Cause: "rule " + rule.Name + ": folder " + strconv.Quote(rule.Dir) + " does not exist on the broker computer",
+			Next: "the owner fixes the rule's dir in rules.json"}
 	}
-	act := &action{name: rule.Name, class: rule.Class, refs: secretRefs(rule), label: prog}
+	act := &action{name: rule.Name, class: rule.Class, refs: secretRefs(rule), label: prog, dir: rule.Dir}
 	act.exec = func(ctx context.Context, values map[string]string) (string, int) {
 		env := baseEnv()
 		for name, ref := range rule.Env {
 			env = append(env, name+"="+values[ref])
 		}
 		cmd := exec.CommandContext(ctx, prog, req.Args...)
-		cmd.Dir = req.Dir
+		cmd.Dir = rule.Dir
 		cmd.Env = env
 		out, runErr := cmd.CombinedOutput()
 		return string(out), exitCode(runErr)
@@ -397,7 +398,7 @@ func (s *Server) pending(req Request, act *action, base ledger.Entry) Response {
 		ctx, cancel := context.WithTimeout(context.Background(), s.cfg.ApprovalTimeout)
 		defer cancel()
 		method, ok, err := s.cfg.Approver.Approve(ctx, Prompt{
-			Kind: "use", App: req.App, Task: req.Task, Program: act.label, Args: promptArgs(req), Dir: req.Dir,
+			Kind: "use", App: req.App, Task: req.Task, Program: act.label, Args: promptArgs(req), Dir: act.dir,
 			Secrets: base.Secrets, Class: base.Class, Origin: req.Origin,
 		})
 		switch {

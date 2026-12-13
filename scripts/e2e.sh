@@ -3,10 +3,12 @@
 # command. Only paths that need no approval run here: asking would open a real dialog.
 set -e
 root=$(pwd); d=$(mktemp -d); trap 'kill $pid 2>/dev/null; rm -rf "$d"' EXIT
-mkdir -p "$d/bin" "$d/home"
+mkdir -p "$d/bin" "$d/home" "$d/work"
 printf '#!/bin/sh\nprintf "%%s" "s3cr3t-value-123"\n' > "$d/bin/op"; chmod +x "$d/bin/op"
-cat > "$d/home/rules.json" <<'J'
-{"rules":[{"name":"echo-read","program":"/bin/sh","args":["-c","echo token=$TOKEN"],"env":{"TOKEN":"secret://t"},"class":"read"}],
+work=$(cd "$d/work" && pwd -P)
+cat > "$d/home/rules.json" <<J
+{"rules":[{"name":"echo-read","program":"/bin/sh","args":["-c","echo token=\$TOKEN"],"env":{"TOKEN":"secret://t"},"dir":"/","class":"read"},
+ {"name":"where-read","program":"/bin/pwd","args":["-P"],"dir":"$work","class":"read"}],
  "never":[{"program":"/bin/sh","args":["-c","rm -rf /prod"],"why":"deletes production"}]}
 J
 echo '{"secret://t":"op://Agents/t/credential"}' > "$d/home/secrets.json"
@@ -42,4 +44,13 @@ echo "--- bad period is a usage error"; if "$b" report --since soon > "$d/r6"; t
 echo "--- ledger has lines and no value"; wc -l < "$d/home/ledger.jsonl"
 if grep -q s3cr3t "$d/home/ledger.jsonl"; then echo "FAIL: ledger carries the secret"; exit 1; fi
 grep -q '"decision":"allowed"' "$d/home/ledger.jsonl"
+export BOUNCER_SESSION=e2e-hardening
+echo "--- the program runs in its rule's folder, not the caller's"
+(cd / && "$b" run --reason e2e -- /bin/pwd -P) | tee "$d/h2"
+grep -Fqx "  $work" "$d/h2" || { echo "FAIL: did not run in $work"; exit 1; }
+echo "--- a rule that names no folder stops serve"
+mkdir -p "$d/home2"; echo '{}' > "$d/home2/secrets.json"
+echo '{"rules":[{"name":"cat-notes","program":"/bin/cat","args":["notes.txt"],"class":"read"}]}' > "$d/home2/rules.json"
+if BOUNCER_HOME="$d/home2" PATH="$d/bin:$PATH" "$b" serve > "$d/h4" 2>&1; then echo "FAIL: serve started"; exit 1; fi
+cat "$d/h4"; grep -q 'rule "cat-notes": dir must be' "$d/h4"
 echo "e2e ok"

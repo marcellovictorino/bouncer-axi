@@ -26,13 +26,16 @@ const (
 // disclose and irreversible classes return exit status only.
 func (c Class) ReturnsOutput() bool { return c == Read || c == Write }
 
-// Rule names one exact program by real path and an argument pattern in which
-// "*" matches exactly one argument. There is no prefix match, so no trailing
-// argument can ride along.
+// Rule names one exact program by real path, an argument pattern in which
+// "*" matches exactly one argument, and the folder it runs in. There is no prefix
+// match, so no trailing argument can ride along, and the caller never picks the
+// folder, so a relative path or a config file read from the working folder means
+// the same thing on every call.
 type Rule struct {
 	Name    string            `json:"name"`
 	Program string            `json:"program"`
 	Args    []string          `json:"args"`
+	Dir     string            `json:"dir"`
 	Env     map[string]string `json:"env"` // environment variable -> secret reference
 	Class   Class             `json:"class"`
 }
@@ -104,6 +107,10 @@ func Load(path string) (*Rules, error) {
 			return nil, fmt.Errorf("rule %q: program must be an absolute path", x.Name)
 		}
 		x.Program = realPath(x.Program)
+		if !filepath.IsAbs(x.Dir) {
+			return nil, fmt.Errorf("rule %q: dir must be the absolute path of the folder the program runs in", x.Name)
+		}
+		x.Dir = realPath(x.Dir)
 		switch x.Class {
 		case Read, Write, Disclose, Irreversible:
 		default:

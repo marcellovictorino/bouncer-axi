@@ -9,7 +9,7 @@ d=$(mktemp -d /tmp/bxs.XXXXXX); trap 'kill $pid $sp 2>/dev/null; rm -rf "$d"' EX
 mkdir -p "$d/bin" "$d/home"
 printf '#!/bin/sh\nprintf "%%s" "s3cr3t-value-123"\n' > "$d/bin/op"; chmod +x "$d/bin/op"
 cat > "$d/home/rules.json" <<'J'
-{"rules":[{"name":"echo-read","program":"/bin/sh","args":["-c","echo token=$TOKEN"],"env":{"TOKEN":"secret://t"},"class":"read"}]}
+{"rules":[{"name":"echo-read","program":"/bin/sh","args":["-c","echo token=$TOKEN"],"env":{"TOKEN":"secret://t"},"dir":"/","class":"read"}]}
 J
 echo '{"secret://t":"op://Agents/t/credential"}' > "$d/home/secrets.json"
 go build -o "$d/bouncer-axi" ./cmd/bouncer-axi

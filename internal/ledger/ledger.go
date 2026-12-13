@@ -23,7 +23,7 @@ type Entry struct {
 	Session     string   `json:"session"`
 	App         string   `json:"app"`
 	Task        string   `json:"task,omitempty"`
-	Dir         string   `json:"dir,omitempty"`
+	Dir         string   `json:"dir,omitempty"` // the folder the caller asked from, as it reports it; a program runs in its rule's folder
 	Program     string   `json:"program,omitempty"`
 	Args        []string `json:"args,omitempty"`
 	Secrets     []string `json:"secrets,omitempty"`

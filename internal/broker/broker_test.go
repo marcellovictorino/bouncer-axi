@@ -59,6 +59,10 @@ func sh(script string) []string { return []string{"-c", script} }
 func newServer(t *testing.T, ap *scripted, now func() time.Time) (*Server, string) {
 	t.Helper()
 	dir := t.TempDir()
+	work, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	rules := &policy.Rules{
 		Rules: []policy.Rule{
 			{Name: "echo-read", Program: "/bin/sh", Args: sh(`echo "token=$TOKEN"`), Env: map[string]string{"TOKEN": "secret://t"}, Class: policy.Read},
@@ -68,8 +72,15 @@ func newServer(t *testing.T, ap *scripted, now func() time.Time) (*Server, strin
 			{Name: "print-it", Program: "/bin/sh", Args: sh(`echo "$TOKEN"`), Env: map[string]string{"TOKEN": "secret://t"}, Class: policy.Disclose},
 			{Name: "missing", Program: "/bin/sh", Args: sh(`echo hi`), Env: map[string]string{"X": "secret://absent"}, Class: policy.Read},
 			{Name: "env-read", Program: "/usr/bin/env", Args: []string{}, Class: policy.Read},
+			{Name: "where-read", Program: "/bin/pwd", Args: []string{"-P"}, Class: policy.Read},
+			{Name: "gone-read", Program: "/bin/sh", Args: sh(`echo gone`), Dir: "/nonexistent/owner-moved-it", Class: policy.Read},
 		},
 		Never: []policy.Never{{Program: "/bin/sh", Args: sh(`rm -rf /prod`), Why: "deletes production"}},
+	}
+	for i := range rules.Rules {
+		if rules.Rules[i].Dir == "" {
+			rules.Rules[i].Dir = work
+		}
 	}
 	s, err := New(Config{Dir: dir, Rules: rules, Store: fakeStore{"secret://t": secret}, Approver: ap, Version: "test",
 		ApprovalTimeout: 300 * time.Millisecond, Now: now})
@@ -78,6 +89,9 @@ func newServer(t *testing.T, ap *scripted, now func() time.Time) (*Server, strin
 	}
 	return s, dir
 }
+
+// ruleDir is the folder newServer's rules run in.
+func ruleDir(s *Server) string { return s.cfg.Rules.RuleByName("where-read").Dir }
 
 func req(op string, args []string) Request {
 	return Request{Op: op, Session: "s1", App: "games", Task: "publish game", Program: "/bin/sh", Args: args, Reason: "test", Dir: "/tmp"}
@@ -270,7 +284,7 @@ func TestRevokeMissingIsSuccess(t *testing.T) {
 func TestLedgerWrittenBeforeReleaseAndHoldsNoValue(t *testing.T) {
 	s, dir := newServer(t, &scripted{}, nil)
 	s.cfg.Rules.Rules = append(s.cfg.Rules.Rules, policy.Rule{Name: "peek", Program: "/bin/cat",
-		Args: []string{filepath.Join(dir, "ledger.jsonl")}, Class: policy.Read})
+		Args: []string{filepath.Join(dir, "ledger.jsonl")}, Dir: ruleDir(s), Class: policy.Read})
 	r := s.Do(Request{Op: "run", Session: "s1", App: "games", Program: "/bin/cat", Args: []string{filepath.Join(dir, "ledger.jsonl")}, Reason: "peek"})
 	if !strings.Contains(r.Output, `"decision":"allowed"`) {
 		t.Errorf("the allowed line must exist before the program runs: %q", r.Output)
@@ -291,7 +305,7 @@ func TestLedgerWrittenBeforeReleaseAndHoldsNoValue(t *testing.T) {
 func TestUnwritableLedgerBlocksRelease(t *testing.T) {
 	s, dir := newServer(t, &scripted{}, nil)
 	marker := filepath.Join(dir, "ran")
-	s.cfg.Rules.Rules = append(s.cfg.Rules.Rules, policy.Rule{Name: "touch", Program: "/usr/bin/touch", Args: []string{marker}, Class: policy.Read})
+	s.cfg.Rules.Rules = append(s.cfg.Rules.Rules, policy.Rule{Name: "touch", Program: "/usr/bin/touch", Args: []string{marker}, Dir: ruleDir(s), Class: policy.Read})
 	if err := os.Chmod(filepath.Join(dir, "ledger.jsonl"), 0o400); err != nil {
 		t.Fatal(err)
 	}
@@ -407,16 +421,45 @@ func TestOriginReachesPromptAndLedger(t *testing.T) {
 	}
 }
 
-// B2: the program runs on the broker computer, so a folder that exists only on the
-// second computer is refused by name, before any prompt, instead of failing with 127.
-func TestMissingWorkingFolderRefusedByName(t *testing.T) {
+// A free read must not let the caller pick the folder: relative paths would then read
+// outside the one the owner meant. A folder that exists only on a second computer (B2)
+// makes no difference either.
+func TestProgramRunsInItsRulesFolder(t *testing.T) {
+	s, _ := newServer(t, &scripted{}, nil)
+	for _, caller := range []string{"/", "/nonexistent/second-mac/checkout"} {
+		r := Request{Op: "run", Session: "s1", App: "games", Program: "/bin/pwd", Args: []string{"-P"}, Reason: "test", Dir: caller}
+		got := s.Do(r)
+		if got.Status != StatusDone || got.Output != ruleDir(s)+"\n" {
+			t.Errorf("caller in %s: %+v, want output %q", caller, got, ruleDir(s)+"\n")
+		}
+	}
+}
+
+// The owner approves the folder the program will run in, not the one the caller names.
+func TestPromptShowsTheRulesFolder(t *testing.T) {
 	ap := &scripted{answers: []bool{true}}
 	s, _ := newServer(t, ap, nil)
 	r := req("run", sh(`echo published`))
-	r.Dir = "/nonexistent/second-mac/checkout"
-	got := s.Do(r)
-	if got.Status != StatusRefused || !strings.Contains(got.Cause, "does not exist on the broker computer") || ap.prompts() != 0 {
-		t.Fatalf("%+v prompts=%d", got, ap.prompts())
+	r.Dir = "/Users/someone/elsewhere"
+	s.Do(Request{Op: "wait", ID: s.Do(r).ID, WaitSec: 5})
+	if got := ap.shown[0].Dir; got != ruleDir(s) {
+		t.Errorf("prompt folder = %q, want the rule's %q", got, ruleDir(s))
+	}
+}
+
+// A rule folder the owner moved is named before any prompt instead of failing with 127,
+// and it is the owner's fault, so it does not count against the agent's denial budget.
+func TestMissingRuleFolderNamedWithoutPrompt(t *testing.T) {
+	ap := &scripted{answers: []bool{true}}
+	s, _ := newServer(t, ap, nil)
+	for i := 0; i < maxConsecutiveRefusals; i++ {
+		got := s.Do(req("run", sh(`echo gone`)))
+		if got.Status != StatusError || !strings.Contains(got.Cause, `folder "/nonexistent/owner-moved-it" does not exist`) || ap.prompts() != 0 {
+			t.Fatalf("%+v prompts=%d", got, ap.prompts())
+		}
+	}
+	if got := s.Do(req("run", sh(`echo "token=$TOKEN"`))); got.Status != StatusDone {
+		t.Errorf("session locked by the owner's missing folder: %+v", got)
 	}
 }
 
