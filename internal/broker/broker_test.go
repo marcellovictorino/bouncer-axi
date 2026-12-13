@@ -56,6 +56,9 @@ func (s *scripted) prompts() int { s.mu.Lock(); defer s.mu.Unlock(); return len(
 
 func sh(script string) []string { return []string{"-c", script} }
 
+// shortSecret is under mask.MinLen bytes, so masking cannot hide it.
+const shortSecret = "ab1"
+
 func newServer(t *testing.T, ap *scripted, now func() time.Time) (*Server, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -72,6 +75,7 @@ func newServer(t *testing.T, ap *scripted, now func() time.Time) (*Server, strin
 			{Name: "print-it", Program: "/bin/sh", Args: sh(`echo "$TOKEN"`), Env: map[string]string{"TOKEN": "secret://t"}, Class: policy.Disclose},
 			{Name: "missing", Program: "/bin/sh", Args: sh(`echo hi`), Env: map[string]string{"X": "secret://absent"}, Class: policy.Read},
 			{Name: "env-read", Program: "/usr/bin/env", Args: []string{}, Class: policy.Read},
+			{Name: "short-read", Program: "/bin/sh", Args: sh(`echo "short=$SHORT"`), Env: map[string]string{"SHORT": "secret://short"}, Class: policy.Read},
 			{Name: "where-read", Program: "/bin/pwd", Args: []string{"-P"}, Class: policy.Read},
 			{Name: "gone-read", Program: "/bin/sh", Args: sh(`echo gone`), Dir: "/nonexistent/owner-moved-it", Class: policy.Read},
 		},
@@ -82,7 +86,7 @@ func newServer(t *testing.T, ap *scripted, now func() time.Time) (*Server, strin
 			rules.Rules[i].Dir = work
 		}
 	}
-	s, err := New(Config{Dir: dir, Rules: rules, Store: fakeStore{"secret://t": secret}, Approver: ap, Version: "test",
+	s, err := New(Config{Dir: dir, Rules: rules, Store: fakeStore{"secret://t": secret, "secret://short": shortSecret}, Approver: ap, Version: "test",
 		ApprovalTimeout: 300 * time.Millisecond, Now: now})
 	if err != nil {
 		t.Fatal(err)
@@ -460,6 +464,19 @@ func TestMissingRuleFolderNamedWithoutPrompt(t *testing.T) {
 	}
 	if got := s.Do(req("run", sh(`echo "token=$TOKEN"`))); got.Status != StatusDone {
 		t.Errorf("session locked by the owner's missing folder: %+v", got)
+	}
+}
+
+// Masking cannot hide a value under four bytes, so a rule that returns output refuses
+// to run with one rather than hand it back verbatim.
+func TestShortSecretRefusedBeforeOutput(t *testing.T) {
+	s, dir := newServer(t, &scripted{}, nil)
+	got := s.Do(req("run", sh(`echo "short=$SHORT"`)))
+	if got.Status != StatusError || got.Output != "" || !strings.Contains(got.Cause, "too short to mask") {
+		t.Fatalf("%+v", got)
+	}
+	if l := ledgerText(t, dir); strings.Contains(l, "short="+shortSecret) || !strings.Contains(l, "secret too short to mask: secret://short") {
+		t.Errorf("ledger: %s", l)
 	}
 }
 

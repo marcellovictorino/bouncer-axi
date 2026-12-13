@@ -22,7 +22,7 @@ Files live in `$BOUNCER_HOME` (default `~/.config/bouncer-axi`): `rules.json`, `
 
 - The session, app and task names come from the launcher's environment and are not verified yet; a program running as the same user can claim any of them. Verified launcher identity and a separate macOS user for agents are not built.
 - The never-list is edited in `rules.json` by hand; editing it does not yet ask for Touch ID.
-- Masking is best effort (plain, base64, hex, URL-encoded and reversed forms); the disclose and irreversible classes return exit status only for that reason.
+- Masking is best effort (plain, base64, hex, URL-encoded and reversed forms); the disclose and irreversible classes return exit status only for that reason. A secret shorter than 4 bytes cannot be masked, so a read or write rule that uses one is refused before it runs.
 
 ## Checks
 

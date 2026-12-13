@@ -468,6 +468,12 @@ func (s *Server) execute(req Request, act *action, e ledger.Entry) Response {
 			_ = s.led.Append(s.entry(req, ledger.Entry{Decision: "result", Program: e.Program, Rule: act.name, Result: "secret unavailable: " + ref}))
 			return Response{Status: StatusError, Exit: 1, Cause: "missing secret " + ref, Next: "the owner adds it to the secrets mapping"}
 		}
+		// Output goes back only once it is masked, and a value this short cannot be.
+		if act.class.ReturnsOutput() && !mask.Maskable(v) {
+			_ = s.led.Append(s.entry(req, ledger.Entry{Decision: "result", Program: e.Program, Rule: act.name, Result: "secret too short to mask: " + ref}))
+			return Response{Status: StatusError, Exit: 1, Cause: fmt.Sprintf("secret %s is shorter than %d bytes, too short to mask; nothing run", ref, mask.MinLen),
+				Next: "the owner uses a longer secret, or makes the rule disclose so only the exit status returns"}
+		}
 		values[ref] = v
 		all = append(all, v)
 	}

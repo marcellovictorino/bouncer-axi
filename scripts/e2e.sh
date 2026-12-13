@@ -4,14 +4,20 @@
 set -e
 root=$(pwd); d=$(mktemp -d); trap 'kill $pid 2>/dev/null; rm -rf "$d"' EXIT
 mkdir -p "$d/bin" "$d/home" "$d/work"
-printf '#!/bin/sh\nprintf "%%s" "s3cr3t-value-123"\n' > "$d/bin/op"; chmod +x "$d/bin/op"
+# The stand-in op is called as: op read --no-newline <uri>.
+cat > "$d/bin/op" <<'O'
+#!/bin/sh
+case "$3" in *short*) printf "%s" "ab1" ;; *) printf "%s" "s3cr3t-value-123" ;; esac
+O
+chmod +x "$d/bin/op"
 work=$(cd "$d/work" && pwd -P)
 cat > "$d/home/rules.json" <<J
 {"rules":[{"name":"echo-read","program":"/bin/sh","args":["-c","echo token=\$TOKEN"],"env":{"TOKEN":"secret://t"},"dir":"/","class":"read"},
+ {"name":"short-read","program":"/bin/sh","args":["-c","echo short=\$SHORT"],"env":{"SHORT":"secret://short"},"dir":"/","class":"read"},
  {"name":"where-read","program":"/bin/pwd","args":["-P"],"dir":"$work","class":"read"}],
  "never":[{"program":"/bin/sh","args":["-c","rm -rf /prod"],"why":"deletes production"}]}
 J
-echo '{"secret://t":"op://Agents/t/credential"}' > "$d/home/secrets.json"
+echo '{"secret://t":"op://Agents/t/credential","secret://short":"op://Agents/short/credential"}' > "$d/home/secrets.json"
 go build -o "$d/bouncer-axi" ./cmd/bouncer-axi
 export BOUNCER_HOME="$d/home" BOUNCER_SESSION=e2e BOUNCER_APP=games
 PATH="$d/bin:$PATH" "$d/bouncer-axi" serve > "$d/serve.out" &
@@ -45,6 +51,10 @@ echo "--- ledger has lines and no value"; wc -l < "$d/home/ledger.jsonl"
 if grep -q s3cr3t "$d/home/ledger.jsonl"; then echo "FAIL: ledger carries the secret"; exit 1; fi
 grep -q '"decision":"allowed"' "$d/home/ledger.jsonl"
 export BOUNCER_SESSION=e2e-hardening
+echo "--- a secret too short to mask is refused, not returned"
+"$b" run --reason e2e -- /bin/sh -c 'echo short=$SHORT' | tee "$d/h1" || true
+grep -q "too short to mask" "$d/h1"
+if grep -q "ab1" "$d/h1"; then echo "FAIL: output carries the short secret"; exit 1; fi
 echo "--- the program runs in its rule's folder, not the caller's"
 (cd / && "$b" run --reason e2e -- /bin/pwd -P) | tee "$d/h2"
 grep -Fqx "  $work" "$d/h2" || { echo "FAIL: did not run in $work"; exit 1; }
