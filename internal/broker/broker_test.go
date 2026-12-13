@@ -507,7 +507,7 @@ func TestShortSecretDoesNotSpendAGrant(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	s.cfg.Store.(fakeStore)["secret://short"] = secret
-	if got := s.Do(req("run", sh(`echo "sent $SHORT"`))); got.Status != StatusDone || ap.prompts() != before {
+	if got := s.Do(req("run", sh(`echo "sent $SHORT"`))); got.Status != StatusDone || got.Exit != 0 || got.Output != "sent [masked]\n" || ap.prompts() != before {
 		t.Errorf("the refused use spent the grant: %+v prompts=%d", got, ap.prompts()-before)
 	}
 }
@@ -526,17 +526,26 @@ func (h hookStore) Resolve(ctx context.Context, ref string) (string, error) {
 // A grant revoked while its secret is still being read must not be used: the call asks
 // the owner instead of running on the revoked grant.
 func TestGrantRevokedDuringSecretReadIsNotUsed(t *testing.T) {
-	ap := &scripted{answers: []bool{true}}
+	ap := &scripted{answers: []bool{true, false}} // grants, then refuses the fallback prompt
 	s, _ := newServer(t, ap, nil)
-	if g := s.Do(Request{Op: "grant", App: "games", Rule: "publish", PerDay: 5, Days: 1}); g.Status != StatusDone {
+	marker := filepath.Join(t.TempDir(), "ran")
+	args := []string{"-c", `touch "$1"`, "sh", marker}
+	s.cfg.Rules.Rules = append(s.cfg.Rules.Rules, policy.Rule{Name: "publish-marked", Program: "/bin/sh", Args: args,
+		Env: map[string]string{"TOKEN": "secret://t"}, Dir: ruleDir(s), Class: policy.Write})
+	if g := s.Do(Request{Op: "grant", App: "games", Rule: "publish-marked", PerDay: 5, Days: 1}); g.Status != StatusDone {
 		t.Fatalf("grant: %+v", g)
 	}
 	var once sync.Once
 	s.cfg.Store = hookStore{fakeStore: s.cfg.Store.(fakeStore), during: func() {
-		once.Do(func() { s.Do(Request{Op: "revoke", App: "games", Rule: "publish"}) })
+		once.Do(func() { s.Do(Request{Op: "revoke", App: "games", Rule: "publish-marked"}) })
 	}}
-	if got := s.Do(req("run", sh(`echo published`))); got.Status != StatusPending {
+	got := s.Do(req("run", args))
+	if got.Status != StatusPending {
 		t.Errorf("ran on a grant revoked during the read: %+v", got)
+	}
+	s.Do(Request{Op: "wait", ID: got.ID, WaitSec: 5})
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the program ran on a revoked grant")
 	}
 }
 
