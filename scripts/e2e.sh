@@ -14,7 +14,8 @@ work=$(cd "$d/work" && pwd -P)
 cat > "$d/home/rules.json" <<J
 {"rules":[{"name":"echo-read","program":"/bin/sh","args":["-c","echo token=\$TOKEN"],"env":{"TOKEN":"secret://t"},"dir":"/","class":"read"},
  {"name":"short-read","program":"/bin/sh","args":["-c","echo short=\$SHORT"],"env":{"SHORT":"secret://short"},"dir":"/","class":"read"},
- {"name":"where-read","program":"/bin/pwd","args":["-P"],"dir":"$work","class":"read"}],
+ {"name":"where-read","program":"/bin/pwd","args":["-P"],"dir":"$work","class":"read"},
+ {"name":"gone-read","program":"/bin/ls","args":[],"dir":"$d/gone","class":"read"}],
  "never":[{"program":"/bin/sh","args":["-c","rm -rf /prod"],"why":"deletes production"}]}
 J
 echo '{"secret://t":"op://Agents/t/credential","secret://short":"op://Agents/short/credential"}' > "$d/home/secrets.json"
@@ -65,9 +66,15 @@ rc=0; "$b" run --reason e2e -- /bin/sh -c 'echo short=$SHORT' > "$d/h1" || rc=$?
 cat "$d/h1"; [ $rc -eq 1 ] || { echo "FAIL: exit $rc, want 1"; exit 1; }
 grep -q "too short to mask" "$d/h1"
 if grep -q "q7#" "$d/h1"; then echo "FAIL: output carries the short secret"; exit 1; fi
+if grep -q "q7#" "$d/home/ledger.jsonl"; then echo "FAIL: ledger carries the short secret"; exit 1; fi
+grep -q '"cause":"secret too short to mask: secret://short"' "$d/home/ledger.jsonl"
 echo "--- the program runs in its rule's folder, not the caller's"
 (cd / && "$b" run --reason e2e -- /bin/pwd -P) | tee "$d/h2"
 grep -Fqx "  $work" "$d/h2" || { echo "FAIL: did not run in $work"; exit 1; }
+echo "--- a rule whose folder is missing is answered by name"
+rc=0; "$b" run --reason e2e -- /bin/ls > "$d/h6" || rc=$?
+cat "$d/h6"; [ $rc -eq 1 ] || { echo "FAIL: exit $rc, want 1"; exit 1; }
+grep -Fq "rule gone-read: folder \"$d/gone\" does not exist" "$d/h6"
 echo "--- a second serve on the same home is refused and the first keeps serving"
 serve_refused "$d/h3"; grep -q "already serving" "$d/h3"
 "$b" status > /dev/null
