@@ -24,6 +24,15 @@ PATH="$d/bin:$PATH" "$d/bouncer-axi" serve > "$d/serve.out" &
 pid=$!
 i=0; while [ ! -S "$d/home/run/broker.sock" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
 b="$d/bouncer-axi"
+# serve_refused <out> runs a serve that must exit with an error; one that keeps serving
+# is stopped after five seconds and fails the run instead of hanging it.
+serve_refused() {
+  PATH="$d/bin:$PATH" "$b" serve > "$1" 2>&1 & sp=$!
+  i=0; while kill -0 $sp 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+  if kill -0 $sp 2>/dev/null; then kill $sp; echo "FAIL: serve kept running"; exit 1; fi
+  if wait $sp; then echo "FAIL: serve exited 0"; exit 1; fi
+  cat "$1"
+}
 echo "--- read runs free, value masked"; "$b" run --reason e2e -- /bin/sh -c 'echo token=$TOKEN' | tee "$d/r1"
 grep -q "token=\[masked\]" "$d/r1"
 if grep -q s3cr3t "$d/r1"; then echo "FAIL: output carries the secret"; exit 1; fi
@@ -59,8 +68,7 @@ echo "--- the program runs in its rule's folder, not the caller's"
 (cd / && "$b" run --reason e2e -- /bin/pwd -P) | tee "$d/h2"
 grep -Fqx "  $work" "$d/h2" || { echo "FAIL: did not run in $work"; exit 1; }
 echo "--- a second serve on the same home is refused and the first keeps serving"
-if PATH="$d/bin:$PATH" "$b" serve > "$d/h3" 2>&1; then echo "FAIL: second serve started"; exit 1; fi
-cat "$d/h3"; grep -q "already serving" "$d/h3"
+serve_refused "$d/h3"; grep -q "already serving" "$d/h3"
 "$b" status > /dev/null
 echo "--- a broker killed without cleanup leaves a stale socket; a new serve takes over"
 kill -9 $pid; wait $pid 2>/dev/null || true
@@ -72,6 +80,5 @@ i=0; until "$b" status > /dev/null 2>&1 || [ $i -ge 50 ]; do sleep 0.1; i=$((i+1
 echo "--- a rule that names no folder stops serve"
 mkdir -p "$d/home2"; echo '{}' > "$d/home2/secrets.json"
 echo '{"rules":[{"name":"cat-notes","program":"/bin/cat","args":["notes.txt"],"class":"read"}]}' > "$d/home2/rules.json"
-if BOUNCER_HOME="$d/home2" PATH="$d/bin:$PATH" "$b" serve > "$d/h4" 2>&1; then echo "FAIL: serve started"; exit 1; fi
-cat "$d/h4"; grep -q 'rule "cat-notes": dir must be' "$d/h4"
+(BOUNCER_HOME="$d/home2"; serve_refused "$d/h4"); grep -q 'rule "cat-notes": dir must be' "$d/h4"
 echo "e2e ok"
