@@ -26,7 +26,7 @@ Files live in `$BOUNCER_HOME` (default `~/.config/bouncer-axi`): `rules.json`, `
 
 ## Checks
 
-`scripts/check-no-deps.sh`, `scripts/check-pins.sh`, `scripts/check-repro.sh` and `scripts/e2e.sh` run in CI, alongside `go test`, `go mod verify`, `golangci-lint` and `govulncheck`.
+`scripts/check-no-deps.sh`, `scripts/check-pins.sh`, `scripts/check-repro.sh` and `scripts/e2e.sh` run in CI, alongside `go test`, `go mod verify`, `golangci-lint`, `govulncheck` and gitleaks.
 
 ## Use from a second computer
 
