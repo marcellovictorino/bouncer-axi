@@ -25,7 +25,7 @@ type TouchID struct{}
 // answer is then ignored by the caller.
 func (TouchID) Approve(ctx context.Context, p broker.Prompt) (string, bool, error) {
 	ch := make(chan int, 1)
-	reason := C.CString(Describe(p))
+	reason := C.CString(Describe(NewDialog(p)))
 	go func() {
 		defer C.free(unsafe.Pointer(reason))
 		ch <- int(C.bouncer_authenticate(reason))
