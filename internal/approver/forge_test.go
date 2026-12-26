@@ -2,9 +2,7 @@ package approver
 
 // No caller-controlled value can add a line to the approval dialog.
 //
-// Review findings on 660b775..72ecec6 (task and argument strings) and e14978a
-// (app name and session reaching p.Detail) each found a field the dialog showed
-// raw. These tests feed a newline into every string field of every request kind
+// These tests feed a newline into every string field of every request kind
 // the broker prompts for, render what the owner would read, and fail when any
 // line of the dialog starts with the forged marker. Request fields are found by
 // reflection, so a field added later is covered without editing the test.

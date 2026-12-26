@@ -6,7 +6,7 @@ Each rule has one enforcer. Change the enforcer, not the rule's wording.
 
 | Rule | Enforcer | Rung |
 |---|---|---|
-| No request field adds a dialog line | `approver.Text` (only `NewText` builds one; `Describe` takes only a `Dialog` made of them) and `TestNoRequestFieldForgesADialogLine`, `TestDescribeNoPromptFieldAddsALine` | 1 |
+| No request field adds a dialog line | `dialogtext.Text` (only `dialogtext.New` builds one; `Describe` takes only a `Dialog` made by `NewDialog`) and `TestNoRequestFieldForgesADialogLine`, `TestDescribeNoPromptFieldAddsALine` | 1 |
 | A grant is checked and spent in one locked step | `TestGrantLimitHoldsUnderConcurrentUse`, `TestGrantRevokedDuringSecretReadIsNotUsed` | 3 |
 | Short secrets never run | `mask.Maskable`, `TestShortSecret*` | 3 |
 
