@@ -22,7 +22,8 @@ import (
 	"github.com/marcellovictorino/bouncer-axi/internal/policy"
 )
 
-const forged = "FORGED: Run: /bin/true"
+// No slash, so a forged API path stays one segment and still matches the route.
+const forged = "FORGED: Run: true"
 
 type forgeStore struct{}
 
@@ -82,6 +83,10 @@ func forgedLines(dialog string) []string {
 	return bad
 }
 
+// Fields the policy matches exactly: a newline in them is refused before any dialog,
+// so there is nothing to render. Every other field must reach the approver.
+var policyMatched = map[string]bool{"use (api)/Method": true, "grant/Rule": true, "use (run)/Program": true}
+
 func TestNoRequestFieldForgesADialogLine(t *testing.T) {
 	kinds := map[string]broker.Request{
 		"use (run)": {Op: "run", App: "games", Task: "publish game", Program: "/bin/sh", Args: []string{"-c", "echo hi"}, Reason: "r", Dir: "/tmp"},
@@ -108,12 +113,9 @@ func TestNoRequestFieldForgesADialogLine(t *testing.T) {
 					v.SetString(v.String() + "\n" + forged)
 				})
 			case reflect.Slice:
-				if f.Type.Elem().Kind() == reflect.String {
+				if f.Type.Elem().Kind() == reflect.String && reflect.ValueOf(base).Field(i).Len() > 0 {
 					targets = append(targets, func(r *broker.Request) {
 						v := reflect.ValueOf(r).Elem().Field(f.Index[0])
-						if v.Len() == 0 {
-							return
-						}
 						last := v.Index(v.Len() - 1)
 						last.SetString(last.String() + "\n" + forged)
 					})
@@ -128,7 +130,11 @@ func TestNoRequestFieldForgesADialogLine(t *testing.T) {
 				if got := s.Do(r); got.Status == broker.StatusPending {
 					s.Do(broker.Request{Op: "wait", ID: got.ID, WaitSec: 5})
 				}
-				for _, p := range ap.take() {
+				shown := ap.take()
+				if len(shown) == 0 && !policyMatched[kind+"/"+f.Name] {
+					t.Errorf("%s: a newline in Request.%s never reached the dialog, so it was not checked", kind, f.Name)
+				}
+				for _, p := range shown {
 					prompted++
 					if bad := forgedLines(Describe(NewDialog(p))); len(bad) > 0 {
 						t.Errorf("%s: a newline in Request.%s forged a dialog line %q:\n%s", kind, f.Name, bad[0], Describe(NewDialog(p)))

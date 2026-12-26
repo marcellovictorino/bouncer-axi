@@ -37,7 +37,7 @@ func TestDescribeQuotesOrigin(t *testing.T) {
 // must not pass through a Text either.
 func TestNewTextEscapesLineBreakingCharacters(t *testing.T) {
 	for _, in := range []string{"a\nb", "a\rb", "a\u2028b", "a\u2029b", "a\u0085b", "a\u202eb", "a\x00b", "a\xffb"} {
-		if got := NewText(in).String(); strings.ContainsAny(got, "\n\r\u2028\u2029\u0085\u202e\x00") || strings.Contains(got, "\xff") || got == in {
+		if got := NewText(in).String(); strings.ContainsAny(got, "\n\r\u2028\u2029\u0085\u202e\x00") || strings.Contains(got, "\xff") {
 			t.Errorf("NewText(%q) = %q", in, got)
 		}
 	}
